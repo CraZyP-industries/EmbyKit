@@ -1,0 +1,211 @@
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+/// Emby 4.10+ REST API client conforming to `MediaServerProvider`.
+public struct EmbyClient: MediaServerProvider {
+    public let kind: MediaServerKind = .emby
+    public let connection: ServerConnection
+    public let session: AuthSession?
+
+    private let transport: any HTTPTransport
+    private let decoder: JSONDecoder
+
+    public init(
+        connection: ServerConnection,
+        session: AuthSession? = nil,
+        transport: any HTTPTransport = URLSessionHTTPTransport()
+    ) {
+        self.connection = connection
+        self.session = session
+        self.transport = transport
+        self.decoder = EmbyJSON.makeDecoder()
+    }
+
+    /// Returns a copy of this client authenticated with the given session.
+    public func withSession(_ session: AuthSession) -> EmbyClient {
+        EmbyClient(connection: connection, session: session, transport: transport)
+    }
+
+    public func fetchPublicSystemInfo() async throws -> PublicSystemInfo {
+        let request = try makeRequest(path: "/emby/System/Info/Public", requiresAuth: false)
+        return try await sendAndDecode(PublicSystemInfo.self, request: request)
+    }
+
+    public func authenticate(username: String, password: String) async throws -> AuthenticationResult {
+        var request = try makeRequest(path: "/emby/Users/AuthenticateByName", method: "POST", requiresAuth: false)
+        let payload = ["Username": username, "Pw": password]
+        request.httpBody = try JSONSerialization.data(withJSONObject: payload)
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        return try await sendAndDecode(AuthenticationResult.self, request: request)
+    }
+
+    public func fetchUserViews() async throws -> [MediaFolder] {
+        let session = try requireSession()
+        let request = try makeRequest(path: "/emby/Users/\(session.userId)/Views")
+        let response = try await sendAndDecode(ItemsResponse<MediaFolder>.self, request: request)
+        return response.items
+    }
+
+    public func fetchContinueWatching(limit: Int = 20) async throws -> [BaseItemDto] {
+        let session = try requireSession()
+        let request = try makeRequest(
+            path: "/emby/Users/\(session.userId)/Items/Resume",
+            queryItems: [
+                URLQueryItem(name: "Limit", value: String(limit)),
+                URLQueryItem(name: "Recursive", value: "true"),
+                URLQueryItem(name: "Fields", value: "Overview,PrimaryImageAspectRatio"),
+                URLQueryItem(name: "MediaTypes", value: "Video")
+            ]
+        )
+        let response = try await sendAndDecode(ItemsResponse<BaseItemDto>.self, request: request)
+        return response.items
+    }
+
+    public func fetchLibraryItems(parentId: String? = nil, limit: Int = 40) async throws -> [BaseItemDto] {
+        let session = try requireSession()
+        var queryItems: [URLQueryItem] = [
+            URLQueryItem(name: "Limit", value: String(limit)),
+            URLQueryItem(name: "Recursive", value: "true"),
+            URLQueryItem(name: "IncludeItemTypes", value: "Movie,Series,Episode"),
+            URLQueryItem(name: "SortBy", value: "DateCreated,SortName"),
+            URLQueryItem(name: "SortOrder", value: "Descending"),
+            URLQueryItem(name: "Fields", value: "Overview,PrimaryImageAspectRatio")
+        ]
+        if let parentId, !parentId.isEmpty {
+            queryItems.append(URLQueryItem(name: "ParentId", value: parentId))
+        }
+        let request = try makeRequest(path: "/emby/Users/\(session.userId)/Items", queryItems: queryItems)
+        let response = try await sendAndDecode(ItemsResponse<BaseItemDto>.self, request: request)
+        return response.items
+    }
+
+    public func fetchLiveTVChannels(limit: Int = 200) async throws -> [LiveTVChannel] {
+        let session = try requireSession()
+        let request = try makeRequest(
+            path: "/emby/LiveTv/Channels",
+            queryItems: [
+                URLQueryItem(name: "UserId", value: session.userId),
+                URLQueryItem(name: "Limit", value: String(limit)),
+                URLQueryItem(name: "AddCurrentProgram", value: "true"),
+                URLQueryItem(name: "EnableImages", value: "true")
+            ]
+        )
+        let response = try await sendAndDecode(ItemsResponse<LiveTVChannel>.self, request: request)
+        return response.items
+    }
+
+    public func fetchLiveTVPrograms(channelIds: [String], limit: Int = 100) async throws -> [LiveTVProgram] {
+        let session = try requireSession()
+        var queryItems: [URLQueryItem] = [
+            URLQueryItem(name: "UserId", value: session.userId),
+            URLQueryItem(name: "Limit", value: String(limit)),
+            URLQueryItem(name: "HasAired", value: "false")
+        ]
+        if !channelIds.isEmpty {
+            queryItems.append(URLQueryItem(name: "ChannelIds", value: channelIds.joined(separator: ",")))
+        }
+        let request = try makeRequest(path: "/emby/LiveTv/Programs", queryItems: queryItems)
+        let response = try await sendAndDecode(ItemsResponse<LiveTVProgram>.self, request: request)
+        return response.items
+    }
+
+    /// Builds an HLS master playlist URL for VOD or Live TV playback via AVPlayer.
+    public func hlsStreamURL(for itemId: String, mediaSourceId: String? = nil) -> URL? {
+        var queryItems: [URLQueryItem] = [
+            URLQueryItem(name: "DeviceId", value: connection.deviceId),
+            URLQueryItem(name: "VideoCodec", value: "h264,hevc"),
+            URLQueryItem(name: "AudioCodec", value: "aac,ac3,eac3"),
+            URLQueryItem(name: "SegmentContainer", value: "ts")
+        ]
+        if let mediaSourceId, !mediaSourceId.isEmpty {
+            queryItems.append(URLQueryItem(name: "MediaSourceId", value: mediaSourceId))
+        }
+        if let token = session?.accessToken {
+            queryItems.append(URLQueryItem(name: "api_key", value: token))
+        }
+        return buildURL(path: "/emby/Videos/\(itemId)/master.m3u8", queryItems: queryItems)
+    }
+
+    /// Builds a direct stream URL for containers natively supported on tvOS.
+    public func directStreamURL(for itemId: String, container: String = "mp4") -> URL? {
+        var queryItems: [URLQueryItem] = [
+            URLQueryItem(name: "Static", value: "true"),
+            URLQueryItem(name: "DeviceId", value: connection.deviceId)
+        ]
+        if let token = session?.accessToken {
+            queryItems.append(URLQueryItem(name: "api_key", value: token))
+        }
+        return buildURL(path: "/emby/Videos/\(itemId)/stream.\(container)", queryItems: queryItems)
+    }
+
+    /// Builds a primary artwork URL for posters, channel logos, or episode thumbnails.
+    public func primaryImageURL(for itemId: String, tag: String? = nil, maxWidth: Int = 600) -> URL? {
+        var queryItems: [URLQueryItem] = [
+            URLQueryItem(name: "maxWidth", value: String(maxWidth)),
+            URLQueryItem(name: "quality", value: "90")
+        ]
+        if let tag, !tag.isEmpty {
+            queryItems.append(URLQueryItem(name: "tag", value: tag))
+        }
+        return buildURL(path: "/emby/Items/\(itemId)/Images/Primary", queryItems: queryItems)
+    }
+
+    // MARK: - Internal Helpers
+
+    private func requireSession() throws -> AuthSession {
+        guard let session else {
+            throw EmbyClientError.unauthenticated
+        }
+        return session
+    }
+
+    private func buildURL(path: String, queryItems: [URLQueryItem] = []) -> URL? {
+        var components = URLComponents(url: connection.baseURL, resolvingAgainstBaseURL: false)
+        let basePath = components?.path ?? ""
+        components?.path = basePath + path
+        if !queryItems.isEmpty {
+            components?.queryItems = queryItems
+        }
+        return components?.url
+    }
+
+    private func makeRequest(
+        path: String,
+        method: String = "GET",
+        queryItems: [URLQueryItem] = [],
+        requiresAuth: Bool = true
+    ) throws -> URLRequest {
+        if requiresAuth, session == nil {
+            throw EmbyClientError.unauthenticated
+        }
+        guard let url = buildURL(path: path, queryItems: queryItems) else {
+            throw EmbyClientError.invalidURL(path)
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(
+            connection.authorizationHeader(accessToken: session?.accessToken),
+            forHTTPHeaderField: "X-Emby-Authorization"
+        )
+        if let token = session?.accessToken {
+            request.setValue(token, forHTTPHeaderField: "X-Emby-Token")
+        }
+        return request
+    }
+
+    private func sendAndDecode<T: Decodable>(_ type: T.Type, request: URLRequest) async throws -> T {
+        let response = try await transport.send(request)
+        guard (200..<300).contains(response.statusCode) else {
+            let body = String(data: response.data, encoding: .utf8)
+            throw EmbyClientError.httpStatus(response.statusCode, body)
+        }
+        do {
+            return try decoder.decode(T.self, from: response.data)
+        } catch {
+            throw EmbyClientError.decodingFailed(error.localizedDescription)
+        }
+    }
+}
