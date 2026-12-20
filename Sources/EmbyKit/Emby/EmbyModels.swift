@@ -276,6 +276,9 @@ public struct LiveTVChannel: Codable, Sendable, Equatable, Identifiable {
 }
 
 /// Standard Emby Live TV EPG program returned by `GET /emby/LiveTv/Programs`.
+///
+/// Emby 4.10.3 omits most flags (`IsLive`, `IsSports`, ...) when they are false, and only
+/// includes `Overview`/`Genres` when requested through `Fields`, so every non-identity field is optional.
 public struct LiveTVProgram: Codable, Sendable, Equatable, Identifiable {
     public let id: String
     public let channelId: String?
@@ -285,8 +288,14 @@ public struct LiveTVProgram: Codable, Sendable, Equatable, Identifiable {
     public let startDate: Date?
     public let endDate: Date?
     public let isLive: Bool?
+    public let isPremiere: Bool?
+    public let isRepeat: Bool?
+    public let isSeries: Bool?
     public let isSports: Bool?
     public let isNews: Bool?
+    public let isMovie: Bool?
+    public let runTimeTicks: Int64?
+    public let genres: [String]?
 
     public init(
         id: String,
@@ -298,7 +307,13 @@ public struct LiveTVProgram: Codable, Sendable, Equatable, Identifiable {
         endDate: Date? = nil,
         isLive: Bool? = nil,
         isSports: Bool? = nil,
-        isNews: Bool? = nil
+        isNews: Bool? = nil,
+        isPremiere: Bool? = nil,
+        isRepeat: Bool? = nil,
+        isSeries: Bool? = nil,
+        isMovie: Bool? = nil,
+        runTimeTicks: Int64? = nil,
+        genres: [String]? = nil
     ) {
         self.id = id
         self.channelId = channelId
@@ -308,8 +323,14 @@ public struct LiveTVProgram: Codable, Sendable, Equatable, Identifiable {
         self.startDate = startDate
         self.endDate = endDate
         self.isLive = isLive
+        self.isPremiere = isPremiere
+        self.isRepeat = isRepeat
+        self.isSeries = isSeries
         self.isSports = isSports
         self.isNews = isNews
+        self.isMovie = isMovie
+        self.runTimeTicks = runTimeTicks
+        self.genres = genres
     }
 
     enum CodingKeys: String, CodingKey {
@@ -321,7 +342,13 @@ public struct LiveTVProgram: Codable, Sendable, Equatable, Identifiable {
         case startDate = "StartDate"
         case endDate = "EndDate"
         case isLive = "IsLive"
+        case isPremiere = "IsPremiere"
+        case isRepeat = "IsRepeat"
+        case isSeries = "IsSeries"
         case isSports = "IsSports"
         case isNews = "IsNews"
+        case isMovie = "IsMovie"
+        case runTimeTicks = "RunTimeTicks"
+        case genres = "Genres"
     }
 }

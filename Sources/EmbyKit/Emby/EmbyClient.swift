@@ -9,7 +9,7 @@ public struct EmbyClient: MediaServerProvider {
     public let connection: ServerConnection
     public let session: AuthSession?
 
-    private let transport: any HTTPTransport
+    let transport: any HTTPTransport
     private let decoder: JSONDecoder
 
     public init(
@@ -154,14 +154,14 @@ public struct EmbyClient: MediaServerProvider {
 
     // MARK: - Internal Helpers
 
-    private func requireSession() throws -> AuthSession {
+    func requireSession() throws -> AuthSession {
         guard let session else {
             throw EmbyClientError.unauthenticated
         }
         return session
     }
 
-    private func buildURL(path: String, queryItems: [URLQueryItem] = []) -> URL? {
+    func buildURL(path: String, queryItems: [URLQueryItem] = []) -> URL? {
         var components = URLComponents(url: connection.baseURL, resolvingAgainstBaseURL: false)
         let basePath = components?.path ?? ""
         components?.path = basePath + path
@@ -171,7 +171,7 @@ public struct EmbyClient: MediaServerProvider {
         return components?.url
     }
 
-    private func makeRequest(
+    func makeRequest(
         path: String,
         method: String = "GET",
         queryItems: [URLQueryItem] = [],
@@ -196,7 +196,7 @@ public struct EmbyClient: MediaServerProvider {
         return request
     }
 
-    private func sendAndDecode<T: Decodable>(_ type: T.Type, request: URLRequest) async throws -> T {
+    func sendAndDecode<T: Decodable>(_ type: T.Type, request: URLRequest) async throws -> T {
         let response = try await transport.send(request)
         guard (200..<300).contains(response.statusCode) else {
             let body = String(data: response.data, encoding: .utf8)

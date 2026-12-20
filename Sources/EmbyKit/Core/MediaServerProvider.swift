@@ -15,6 +15,14 @@ public protocol MediaServerProvider: Sendable {
     func fetchLiveTVChannels(limit: Int) async throws -> [LiveTVChannel]
     func fetchLiveTVPrograms(channelIds: [String], limit: Int) async throws -> [LiveTVProgram]
 
+    /// Fetches multi-hour Live TV schedules for many channels (batched), grouped by Emby channel id.
+    func fetchPrograms(
+        channelIds: [String],
+        startDate: Date,
+        endDate: Date,
+        userId: String?
+    ) async throws -> [String: [LiveTVProgram]]
+
     func hlsStreamURL(for itemId: String, mediaSourceId: String?) -> URL?
     func primaryImageURL(for itemId: String, tag: String?, maxWidth: Int) -> URL?
 }
