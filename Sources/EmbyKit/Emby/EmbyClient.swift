@@ -171,11 +171,18 @@ public struct EmbyClient: MediaServerProvider {
         return components?.url
     }
 
+    /// Snappy timeout for ordinary JSON endpoints.
+    public static let standardRequestTimeout: TimeInterval = 30
+    /// Generous timeout for opening a live stream (`PlaybackInfo` + HLS playlists). A cold WBRB channel makes Emby run
+    /// `ffprobe` first, which takes ~12–37 s, so this must comfortably exceed that.
+    public static let liveStreamOpenTimeout: TimeInterval = 60
+
     func makeRequest(
         path: String,
         method: String = "GET",
         queryItems: [URLQueryItem] = [],
-        requiresAuth: Bool = true
+        requiresAuth: Bool = true,
+        timeout: TimeInterval = EmbyClient.standardRequestTimeout
     ) throws -> URLRequest {
         if requiresAuth, session == nil {
             throw EmbyClientError.unauthenticated
@@ -185,6 +192,7 @@ public struct EmbyClient: MediaServerProvider {
         }
         var request = URLRequest(url: url)
         request.httpMethod = method
+        request.timeoutInterval = timeout
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue(
             connection.authorizationHeader(accessToken: session?.accessToken),

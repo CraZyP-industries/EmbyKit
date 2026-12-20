@@ -258,4 +258,26 @@ final class LiveEPGTests: XCTestCase {
         XCTAssertEqual(resolved.kind, .embyHLS)
         XCTAssertEqual(resolved.url.absoluteString, "http://emby.local:8096/emby/videos/100/master.m3u8?MediaSourceId=m1&api_key=abc")
     }
+
+    func testLiveStreamOpeningUsesSixtySecondTimeoutWhileJSONStaysSnappy() async throws {
+        let transport = RecordingTransport { request in
+            let path = request.url?.path ?? ""
+            if path.hasSuffix("/PlaybackInfo") { return okResponse(Fixture.playbackInfo) }
+            if path.hasSuffix("/master.m3u8") { return okResponse("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=0\nlive.m3u8?x=1\n") }
+            return okResponse("#EXTM3U\n#EXT-X-TARGETDURATION:4\n")
+        }
+        let client = EmbyClient(connection: connection, session: session, transport: transport)
+        let stream = URL(string: "http://emby.local:8096/emby/RightBack/LiveTv/stream/wcbs-2")!
+        let resolved = await client.resolveLiveStream(lineupStreamURL: stream, embyChannelId: "100")
+        XCTAssertEqual(resolved.kind, .embyHLS)
+        let requests = await transport.requests
+        XCTAssertEqual(requests.count, 3)
+        for request in requests {
+            XCTAssertEqual(request.timeoutInterval, 60, "\(request.url?.path ?? "")")
+        }
+        XCTAssertEqual(EmbyClient.liveStreamOpenTimeout, 60)
+        let json = try client.makeRequest(path: "/emby/LiveTv/Channels")
+        XCTAssertEqual(json.timeoutInterval, 30)
+        XCTAssertLessThan(json.timeoutInterval, EmbyClient.liveStreamOpenTimeout)
+    }
 }

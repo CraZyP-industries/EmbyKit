@@ -299,7 +299,8 @@ extension EmbyClient {
         let userId = session?.userId
         var infoQuery: [URLQueryItem] = []
         if let userId { infoQuery.append(URLQueryItem(name: "UserId", value: userId)) }
-        let infoRequest = try makeRequest(path: "/emby/Items/\(channelId)/PlaybackInfo", queryItems: infoQuery)
+        let infoRequest = try makeRequest(path: "/emby/Items/\(channelId)/PlaybackInfo", queryItems: infoQuery,
+                                          timeout: EmbyClient.liveStreamOpenTimeout)
         let info = try await sendAndDecode(PlaybackInfoResponse.self, request: infoRequest)
         guard let source = info.mediaSources.first else {
             throw EmbyClientError.invalidResponse
@@ -308,7 +309,7 @@ extension EmbyClient {
         let masterURL: URL
         if let transcoding = source.transcodingUrl, !transcoding.isEmpty,
            let url = absoluteServerURL(forServerPath: transcoding) {
-            masterURL = url
+            masterURL = isHostedByThisServer(url) ? appendingAPIKey(to: url) : url
         } else {
             var query: [URLQueryItem] = [
                 URLQueryItem(name: "MediaSourceId", value: source.id),
@@ -344,7 +345,7 @@ extension EmbyClient {
     private func fetchPlaylist(_ url: URL) async throws -> String {
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
-        request.timeoutInterval = 45
+        request.timeoutInterval = EmbyClient.liveStreamOpenTimeout
         if let token = session?.accessToken {
             request.setValue(token, forHTTPHeaderField: "X-Emby-Token")
         }
