@@ -67,7 +67,9 @@ public struct RightBackClient: Sendable {
         if let maxChannels {
             queryItems.append(URLQueryItem(name: "maxChannels", value: String(maxChannels)))
         }
-        let request = try makeRequest(path: "/emby/RightBack/Client/Lineup", queryItems: queryItems)
+        var request = try makeRequest(path: "/emby/RightBack/Client/Lineup", queryItems: queryItems)
+        // A cold deduped lineup (3,500 channels, ~2 MB) can take 25+ s while Emby is also serving library queries.
+        request.timeoutInterval = 120
         return try await sendAndDecode(ClientLineupResponse.self, request: request)
     }
 
