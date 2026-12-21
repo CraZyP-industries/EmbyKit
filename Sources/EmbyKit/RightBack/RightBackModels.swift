@@ -154,6 +154,18 @@ public enum ChannelTier: String, Codable, Sendable, Equatable, CaseIterable {
     case wbrb
     case fast
 
+    /// Tolerant decoding: newer WBRB servers label user-defined virtual channels (101/102) with the tier "custom",
+    /// which belongs with the WBRB virtual tier; any other unknown tier is treated as FAST so a new tier never makes
+    /// the whole lineup fail to decode.
+    public init(from decoder: any Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self).lowercased()
+        switch raw {
+        case "local": self = .local
+        case "wbrb", "custom": self = .wbrb
+        default: self = .fast
+        }
+    }
+
     public var displayName: String {
         switch self {
         case .local: return "Locals"
@@ -268,6 +280,13 @@ public struct LineupProgram: Codable, Sendable, Equatable {
 public struct LineupChannel: Codable, Sendable, Equatable, Identifiable {
     public var id: String { "\(sourceId ?? tier.rawValue)-\(number)" }
 
+    /// true when the server advertised a WBRB v1.1.1 native HLS endpoint for this channel.
+    public var advertisesDirectHLS: Bool {
+        let path = hlsPath?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let url = hlsUrl?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return !path.isEmpty || !url.isEmpty
+    }
+
     public let number: String
     public let name: String
     public let group: String?
@@ -276,6 +295,11 @@ public struct LineupChannel: Codable, Sendable, Equatable, Identifiable {
     public let sourceName: String?
     public let logoUrl: String?
     public let streamUrl: String
+    /// WBRB v1.1.1 native HLS playlist path relative to the Emby API root, e.g. /RightBack/LiveTv/hls/wcbs-2/live.m3u8
+    /// (no /emby prefix). nil for FAST/proxy channels and older WBRB servers.
+    public let hlsPath: String?
+    /// WBRB v1.1.1 absolute native HLS playlist URL, e.g. http://host:9096/emby/RightBack/LiveTv/hls/wcbs-2/live.m3u8
+    public let hlsUrl: String?
     public let tvgId: String?
     public let health: StreamHealthStatus
     public let isLocal: Bool
@@ -292,6 +316,8 @@ public struct LineupChannel: Codable, Sendable, Equatable, Identifiable {
         sourceName: String? = nil,
         logoUrl: String? = nil,
         streamUrl: String,
+        hlsPath: String? = nil,
+        hlsUrl: String? = nil,
         tvgId: String? = nil,
         health: StreamHealthStatus = .unknown,
         isLocal: Bool = false,
@@ -307,6 +333,8 @@ public struct LineupChannel: Codable, Sendable, Equatable, Identifiable {
         self.sourceName = sourceName
         self.logoUrl = logoUrl
         self.streamUrl = streamUrl
+        self.hlsPath = hlsPath
+        self.hlsUrl = hlsUrl
         self.tvgId = tvgId
         self.health = health
         self.isLocal = isLocal
@@ -324,6 +352,8 @@ public struct LineupChannel: Codable, Sendable, Equatable, Identifiable {
         case sourceName = "SourceName"
         case logoUrl = "LogoUrl"
         case streamUrl = "StreamUrl"
+        case hlsPath = "HlsPath"
+        case hlsUrl = "HlsUrl"
         case tvgId = "TvgId"
         case health = "Health"
         case isLocal = "IsLocal"

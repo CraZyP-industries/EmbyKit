@@ -202,11 +202,16 @@ public struct LiveStreamResolution: Sendable, Equatable {
         case embyHLS
         /// Emby HLS was unavailable; raw MPEG-TS from the WBRB plugin with `api_key` appended.
         case transportStreamFallback
+        /// WBRB v1.1.1 native HLS (HlsPath / HlsUrl) with api_key: no PlaybackInfo, ffprobe or preflight.
+        case wbrbDirectHLS
     }
 
     public let url: URL
     public let kind: Kind
     public let note: String?
+
+    /// true when playing the WBRB v1.1.1 native HLS endpoint (as opposed to Emby PlaybackInfo or a third-party URL).
+    public var isDirectWBRBHLS: Bool { kind == .wbrbDirectHLS }
 
     public init(url: URL, kind: Kind, note: String? = nil) {
         self.url = url
