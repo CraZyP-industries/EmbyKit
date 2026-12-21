@@ -81,7 +81,7 @@ public enum RightBackDeepLink: Sendable, Equatable, Hashable {
                     .split(separator: ",")
                     .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                     .filter { !$0.isEmpty }
-                guard !channels.isEmpty else { return nil }
+                // `rightbacktv://multiview` with no channels opens Multi-View with its default quadrants.
                 self = .multiview(channels: Array(channels.prefix(4)))
 
             case "source":
@@ -127,7 +127,9 @@ public enum RightBackDeepLink: Sendable, Equatable, Hashable {
             var components = URLComponents()
             components.scheme = "rightbacktv"
             components.host = "multiview"
-            components.queryItems = [URLQueryItem(name: "channels", value: channels.joined(separator: ","))]
+            if !channels.isEmpty {
+                components.queryItems = [URLQueryItem(name: "channels", value: channels.joined(separator: ","))]
+            }
             return components.url
         case .source(let id):
             return Self.makeURL(scheme: "rightbacktv", host: "source", segment: id)

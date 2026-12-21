@@ -83,6 +83,12 @@ final class DeepLinkTests: XCTestCase {
         XCTAssertEqual(parsed?.appURL?.absoluteString, "rightbacktv://multiview?channels=4.1,7.1,2.1,5.1")
     }
 
+    func testParseMultiviewDeepLinkWithoutChannelsOpensDefaults() {
+        XCTAssertEqual(parse("rightbacktv://multiview"), .multiview(channels: []))
+        XCTAssertEqual(parse("rightbacktv://multiview?channels=2,33,48,53"), .multiview(channels: ["2", "33", "48", "53"]))
+        XCTAssertEqual(RightBackDeepLink.multiview(channels: []).appURL?.absoluteString, "rightbacktv://multiview")
+    }
+
     func testParseSourceDeepLink() {
         let parsed = parse("rightbacktv://source?id=pluto-us")
         XCTAssertEqual(parsed, .source(id: "pluto-us"))
