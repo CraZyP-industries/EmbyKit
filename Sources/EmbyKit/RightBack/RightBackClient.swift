@@ -155,15 +155,28 @@ public struct RightBackClient: Sendable {
         return components?.url
     }
 
+    func getCablePresets(queryItems: [URLQueryItem]) async throws -> CablePresetsResponse {
+        let request = try makeRequest(path: "/emby/RightBack/LiveTv/CablePresets", queryItems: queryItems)
+        return try await sendAndDecode(CablePresetsResponse.self, request: request)
+    }
+
+    func postCablePresetsApply(_ body: CablePresetsApplyRequest) async throws -> CablePresetsApplyResponse {
+        var request = try makeRequest(path: "/emby/RightBack/LiveTv/CablePresets/Apply", method: "POST")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(body)
+        return try await sendAndDecode(CablePresetsApplyResponse.self, request: request)
+    }
+
     private func makeRequest(
         path: String,
-        queryItems: [URLQueryItem] = []
+        queryItems: [URLQueryItem] = [],
+        method: String = "GET"
     ) throws -> URLRequest {
         guard let url = buildURL(path: path, queryItems: queryItems) else {
             throw EmbyClientError.invalidURL(path)
         }
         var request = URLRequest(url: url)
-        request.httpMethod = "GET"
+        request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue(
             connection.authorizationHeader(accessToken: session?.accessToken),

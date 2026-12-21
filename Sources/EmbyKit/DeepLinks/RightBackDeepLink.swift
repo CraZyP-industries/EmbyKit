@@ -10,7 +10,7 @@ import Foundation
 /// | `wbrb://channel/<number>` | `.tune` |
 /// | `rightbacktv://tune/<number>` (also `channel/<number>`, `tune?channel=<number>`) | `.tune` |
 /// | `rightbacktv://play/<itemId>` (also `play?itemId=<id>`) | `.play` |
-/// | `rightbacktv://guide[?tier=locals|wbrb|fast|all]` | `.guide` |
+/// | `rightbacktv://guide[?tier=locals|cable|custom|wbrb|fast|all]` | `.guide` |
 /// | `rightbacktv://health` | `.health` |
 /// | `rightbacktv://vod` | `.vod` |
 public enum RightBackDeepLink: Sendable, Equatable, Hashable {
@@ -66,18 +66,8 @@ public enum RightBackDeepLink: Sendable, Equatable, Hashable {
 
             case "guide":
                 let tierRaw = (query["tier"] ?? pathParts.first)?.lowercased()
-                switch tierRaw {
-                case nil, "", "all":
-                    self = .guide(tier: nil)
-                case "local", "locals":
-                    self = .guide(tier: .local)
-                case "wbrb", "virtual":
-                    self = .guide(tier: .wbrb)
-                case "fast":
-                    self = .guide(tier: .fast)
-                default:
-                    self = .guide(tier: nil)
-                }
+                // locals|cable|custom|wbrb|fast|all (`wbrb`/`virtual` are legacy aliases for `custom`); unknown -> all.
+                self = .guide(tier: tierRaw.flatMap { ChannelTier.parse($0) })
 
             case "health", "sources":
                 self = .health

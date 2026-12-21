@@ -144,7 +144,7 @@ public struct TopShelfSnapshot: Codable, Sendable, Equatable {
         return response.items.map { item in
             let match = lineupByNumber[item.channelNumber]
             let tier: ChannelTier = match?.tier
-                ?? (item.isLocal ? .local : (item.isWbrbVirtual ? .wbrb : .fast))
+                ?? (item.isLocal ? .local : (item.isWbrbVirtual ? .custom : .fast))
             return TopShelfChannelItem(
                 channelNumber: item.channelNumber,
                 channelName: item.channelName,
@@ -158,10 +158,11 @@ public struct TopShelfSnapshot: Codable, Sendable, Equatable {
         }
     }
 
-    /// Builds the live section from the lineup: Locals first, then WBRB virtual, then the first FAST channels.
+    /// Builds the live section from the lineup: Locals first, then Cable, then Custom (WBRB virtual), then the first FAST channels.
     public static func channelItems(from lineup: [LineupChannel], limit: Int = 12) -> [TopShelfChannelItem] {
         let ordered = lineup.filter { $0.tier == .local }
-            + lineup.filter { $0.tier == .wbrb }
+            + lineup.filter { $0.tier == .cable }
+            + lineup.filter { $0.tier == .custom }
             + lineup.filter { $0.tier == .fast }
         return ordered.prefix(limit).map { channel in
             TopShelfChannelItem(
@@ -185,8 +186,8 @@ public struct TopShelfSnapshot: Codable, Sendable, Equatable {
                 TopShelfChannelItem(channelNumber: "2", channelName: "WCBS 2 (CBS)", tier: .local, programTitle: "Evening News", subtitle: "Demo Mode", progressPercent: 40),
                 TopShelfChannelItem(channelNumber: "4", channelName: "WNBC 4 (NBC)", tier: .local, programTitle: "Prime Time Drama", subtitle: "Demo Mode", progressPercent: 55),
                 TopShelfChannelItem(channelNumber: "7", channelName: "WABC 7 (ABC)", tier: .local, programTitle: "Late Show", subtitle: "Demo Mode", progressPercent: 20),
-                TopShelfChannelItem(channelNumber: "101", channelName: "WBRB Classic TV", tier: .wbrb, programTitle: "Classic Sitcom Marathon", subtitle: "Demo Mode", progressPercent: 70),
-                TopShelfChannelItem(channelNumber: "102", channelName: "WBRB Movie Night", tier: .wbrb, programTitle: "Feature Presentation", subtitle: "Demo Mode", progressPercent: 30)
+                TopShelfChannelItem(channelNumber: "101", channelName: "WBRB Classic TV", tier: .custom, programTitle: "Classic Sitcom Marathon", subtitle: "Demo Mode", progressPercent: 70),
+                TopShelfChannelItem(channelNumber: "102", channelName: "WBRB Movie Night", tier: .custom, programTitle: "Feature Presentation", subtitle: "Demo Mode", progressPercent: 30)
             ],
             continueWatching: [
                 TopShelfMediaItem(itemId: "demo-movie-1", title: "Demo Feature", subtitle: "Resume · Demo Mode", progressPercent: 42),

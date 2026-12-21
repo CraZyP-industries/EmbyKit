@@ -60,13 +60,13 @@ final class WBRBDirectHLSTests: XCTestCase {
         func tier(_ raw: String) throws -> ChannelTier {
             try JSONDecoder().decode(ChannelTier.self, from: Data("\"\(raw)\"".utf8))
         }
-        XCTAssertEqual(try tier("custom"), .wbrb, "WBRB v1.1.1+ labels channels 101/102 as custom")
-        XCTAssertEqual(try tier("wbrb"), .wbrb)
+        XCTAssertEqual(try tier("custom"), .custom, "WBRB v1.1.1+ labels channels 101/102 as custom")
+        XCTAssertEqual(try tier("wbrb"), .custom, "legacy wbrb label")
         XCTAssertEqual(try tier("local"), .local)
         XCTAssertEqual(try tier("fast"), .fast)
         XCTAssertEqual(try tier("somethingNew"), .fast)
-        let encoded = try JSONEncoder().encode([ChannelTier.wbrb])
-        XCTAssertEqual(String(data: encoded, encoding: .utf8), "[\"wbrb\"]")
+        let encoded = try JSONEncoder().encode([ChannelTier.custom])
+        XCTAssertEqual(String(data: encoded, encoding: .utf8), "[\"custom\"]")
     }
 
     func testBlankHlsFieldsDoNotAdvertiseDirectHLS() {

@@ -461,8 +461,8 @@ public enum EPGPriorityPlanner {
         from channels: [LineupChannel],
         fastLimit: Int = 120
     ) -> [LineupChannel] {
-        let priority = channels.filter { $0.tier == .local || $0.tier == .wbrb }
-        let fast = channels.filter { $0.tier != .local && $0.tier != .wbrb }.prefix(max(0, fastLimit))
+        let priority = channels.filter { $0.tier.isWBRBManaged }
+        let fast = channels.filter { !$0.tier.isWBRBManaged }.prefix(max(0, fastLimit))
         return priority + fast
     }
 

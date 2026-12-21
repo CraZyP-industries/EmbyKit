@@ -149,27 +149,46 @@ public struct ProxyCatalogSource: Codable, Sendable, Equatable, Identifiable {
 }
 
 /// Channel tier tag returned by `GET /emby/RightBack/Client/Lineup`.
-public enum ChannelTier: String, Codable, Sendable, Equatable, CaseIterable {
+public enum ChannelTier: String, Codable, Sendable, Equatable, Hashable, CaseIterable {
+    /// Home-market broadcast locals (WCBS 2, WNBC 4, ...).
     case local
-    case wbrb
+    /// WBRB v1.2.0 Classic Cable presets (MTV, Nickelodeon, TNT, ...).
+    case cable
+    /// User-defined WBRB virtual channels (101/102 and friends).
+    case custom
+    /// FAST / IPTV proxy channels.
     case fast
 
-    /// Tolerant decoding: newer WBRB servers label user-defined virtual channels (101/102) with the tier "custom",
-    /// which belongs with the WBRB virtual tier; any other unknown tier is treated as FAST so a new tier never makes
-    /// the whole lineup fail to decode.
+    /// Legacy name for the custom WBRB virtual tier (WBRB <= v1.1.0 labelled these channels "wbrb").
+    public static let wbrb: ChannelTier = .custom
+
+    /// Tolerant decoding: "local" -> .local, "cable" -> .cable, "custom" or legacy "wbrb" -> .custom, and "fast" or any
+    /// unknown tier -> .fast so a new server tier never makes the whole lineup fail to decode.
     public init(from decoder: any Decoder) throws {
-        let raw = try decoder.singleValueContainer().decode(String.self).lowercased()
-        switch raw {
-        case "local": self = .local
-        case "wbrb", "custom": self = .wbrb
-        default: self = .fast
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = ChannelTier.parse(raw) ?? .fast
+    }
+
+    /// Parses a WBRB tier label or deep-link alias; nil when unrecognised.
+    /// Accepts `local`/`locals`, `cable`, `custom`/`wbrb`/`virtual`, and `fast`.
+    public static func parse(_ raw: String) -> ChannelTier? {
+        switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "local", "locals": return .local
+        case "cable": return .cable
+        case "custom", "wbrb", "virtual": return .custom
+        case "fast": return .fast
+        default: return nil
         }
     }
+
+    /// Tiers the WBRB server marks as first-class WBRB-managed channels (everything except FAST proxy channels).
+    public var isWBRBManaged: Bool { self != .fast }
 
     public var displayName: String {
         switch self {
         case .local: return "Locals"
-        case .wbrb: return "WBRB Virtual"
+        case .cable: return "Cable"
+        case .custom: return "Custom"
         case .fast: return "FAST"
         }
     }
@@ -280,6 +299,13 @@ public struct LineupProgram: Codable, Sendable, Equatable {
 public struct LineupChannel: Codable, Sendable, Equatable, Identifiable {
     public var id: String { "\(sourceId ?? tier.rawValue)-\(number)" }
 
+    /// true when the server advertised a WBRB v1.2.0 CRT-profile stream for this channel.
+    public var advertisesCrtStream: Bool {
+        let path = crtStreamPath?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let url = crtStreamUrl?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return !path.isEmpty || !url.isEmpty
+    }
+
     /// true when the server advertised a WBRB v1.1.1 native HLS endpoint for this channel.
     public var advertisesDirectHLS: Bool {
         let path = hlsPath?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -300,6 +326,11 @@ public struct LineupChannel: Codable, Sendable, Equatable, Identifiable {
     public let hlsPath: String?
     /// WBRB v1.1.1 absolute native HLS playlist URL, e.g. http://host:9096/emby/RightBack/LiveTv/hls/wcbs-2/live.m3u8
     public let hlsUrl: String?
+    /// WBRB v1.2.0 CRT-profile stream path relative to the Emby API root (no /emby prefix), e.g.
+    /// /RightBack/LiveTv/stream/wcbs-2?profile=crt. nil for FAST/proxy channels and older WBRB servers.
+    public let crtStreamPath: String?
+    /// WBRB v1.2.0 absolute CRT-profile stream URL (240p-friendly stream for CRT/analog output chains).
+    public let crtStreamUrl: String?
     public let tvgId: String?
     public let health: StreamHealthStatus
     public let isLocal: Bool
@@ -318,6 +349,8 @@ public struct LineupChannel: Codable, Sendable, Equatable, Identifiable {
         streamUrl: String,
         hlsPath: String? = nil,
         hlsUrl: String? = nil,
+        crtStreamPath: String? = nil,
+        crtStreamUrl: String? = nil,
         tvgId: String? = nil,
         health: StreamHealthStatus = .unknown,
         isLocal: Bool = false,
@@ -335,6 +368,8 @@ public struct LineupChannel: Codable, Sendable, Equatable, Identifiable {
         self.streamUrl = streamUrl
         self.hlsPath = hlsPath
         self.hlsUrl = hlsUrl
+        self.crtStreamPath = crtStreamPath
+        self.crtStreamUrl = crtStreamUrl
         self.tvgId = tvgId
         self.health = health
         self.isLocal = isLocal
@@ -354,6 +389,8 @@ public struct LineupChannel: Codable, Sendable, Equatable, Identifiable {
         case streamUrl = "StreamUrl"
         case hlsPath = "HlsPath"
         case hlsUrl = "HlsUrl"
+        case crtStreamPath = "CrtStreamPath"
+        case crtStreamUrl = "CrtStreamUrl"
         case tvgId = "TvgId"
         case health = "Health"
         case isLocal = "IsLocal"

@@ -38,7 +38,7 @@ final class DeepLinkTests: XCTestCase {
         XCTAssertEqual(parse("rightbacktv://guide?tier=local"), .guide(tier: .local))
         XCTAssertEqual(parse("rightbacktv://guide?tier=wbrb"), .guide(tier: .wbrb))
         XCTAssertEqual(parse("rightbacktv://guide?tier=FAST"), .guide(tier: .fast))
-        XCTAssertEqual(RightBackDeepLink.guide(tier: .wbrb).appURL?.absoluteString, "rightbacktv://guide?tier=wbrb")
+        XCTAssertEqual(RightBackDeepLink.guide(tier: .custom).appURL?.absoluteString, "rightbacktv://guide?tier=custom")
         XCTAssertEqual(RightBackDeepLink.guide(tier: nil).appURL?.absoluteString, "rightbacktv://guide")
     }
 
