@@ -133,6 +133,11 @@ final class TopShelfSnapshotTests: XCTestCase {
         XCTAssertEqual(media.deepLink, "rightbacktv://play/42")
     }
 
+    func testAppGroupInitializerReturnsNilWhenUnavailable() {
+        // App Groups require an Apple entitlement; Linux has no container API, so this must fail closed.
+        XCTAssertNil(TopShelfSnapshotStore(appGroupIdentifier: "group.invalid.embykit.tests"))
+    }
+
     func testDemoSnapshotIsNeverEmpty() {
         let demo = TopShelfSnapshot.demo()
         XCTAssertTrue(demo.isDemo)

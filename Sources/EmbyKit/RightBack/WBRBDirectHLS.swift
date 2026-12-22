@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// Builds authenticated URLs for the WBRB v1.1.1 native HLS endpoint
 /// (/emby/RightBack/LiveTv/hls/{channel}/live.m3u8), which skips Emby PlaybackInfo / ffprobe for WBRB virtual channels.
