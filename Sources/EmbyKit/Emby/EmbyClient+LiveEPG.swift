@@ -158,7 +158,11 @@ extension EmbyClient {
             queryItems: [
                 URLQueryItem(name: "UserId", value: session.userId),
                 URLQueryItem(name: "Limit", value: String(limit)),
-                URLQueryItem(name: "AddCurrentProgram", value: "false")
+                URLQueryItem(name: "AddCurrentProgram", value: "false"),
+                // Only id / name / number are used for the lineup->Emby id map: dropping images and user data cuts the
+                // payload from ~1.83 MB to ~0.70 MB on a 3,700-channel server.
+                URLQueryItem(name: "EnableImages", value: "false"),
+                URLQueryItem(name: "EnableUserData", value: "false")
             ]
         )
         let response = try await sendAndDecode(ItemsResponse<LiveTVChannel>.self, request: request)

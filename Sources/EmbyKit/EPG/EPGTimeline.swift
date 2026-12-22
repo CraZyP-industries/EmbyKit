@@ -337,73 +337,218 @@ public struct EPGChannelNavigator: Sendable, Equatable {
     }
 }
 
-/// Thread-safe, actor-isolated EPG cache with disk persistence in `Caches` and fast
-/// off-main-thread filtering for 3,700+ channels.
+extension EPGProgramSlot {
+    /// True for the placeholder / filler slots `EPGChannelRow.from(channel:window:)` invents when the lineup has no
+    /// now/next data (or to pad the end of the window). Real lineup and Emby `/LiveTv/Programs` slots are never synthesized.
+    public var isSynthesized: Bool {
+        if subTitle == "Scheduled Broadcast" { return true }
+        if let description, description.hasPrefix("Live broadcast on channel ") { return true }
+        return false
+    }
+}
+
+extension EPGChannelRow {
+    /// Number of real (non-synthesized) programs on this row that have not ended by `now`.
+    public func upcomingRealProgramCount(at now: Date) -> Int {
+        programs.reduce(0) { $0 + ((!$1.isSynthesized && $1.endDate > now) ? 1 : 0) }
+    }
+
+    /// Non-destructive refresh of one row: takes the fresh lineup metadata (name, logo, stream URL, now/next) but keeps
+    /// an already-loaded multi-hour schedule from `existing` while it is still current, so a lineup refresh never wipes
+    /// schedules that were fetched from `/LiveTv/Programs` (or hydrated from the disk cache).
+    public static func merging(
+        fresh channel: LineupChannel,
+        existing: EPGChannelRow?,
+        window: EPGTimelineWindow,
+        now: Date = Date()
+    ) -> EPGChannelRow {
+        let freshRow = EPGChannelRow.from(channel: channel, window: window)
+        guard let existing,
+              existing.currentProgram(at: now) != nil,
+              existing.programs.count > freshRow.programs.count,
+              existing.upcomingRealProgramCount(at: now) > 0 else {
+            return freshRow
+        }
+        return EPGChannelRow(channel: channel, programs: existing.programs)
+    }
+
+    /// Merges a fresh lineup into existing rows in place (matched by channel number), preserving loaded schedules.
+    public static func mergeLineup(
+        _ channels: [LineupChannel],
+        into existingRows: [EPGChannelRow],
+        window: EPGTimelineWindow,
+        now: Date = Date()
+    ) -> [EPGChannelRow] {
+        var byNumber: [String: EPGChannelRow] = [:]
+        byNumber.reserveCapacity(existingRows.count)
+        for row in existingRows where byNumber[row.channel.number] == nil {
+            byNumber[row.channel.number] = row
+        }
+        return channels.map { channel in
+            merging(fresh: channel, existing: byNumber[channel.number], window: window, now: now)
+        }
+    }
+}
+
+/// Thread-safe, actor-isolated EPG cache with disk persistence and fast off-main-thread filtering for 3,700+ channels.
+///
+/// The cache lives in `Application Support` (which the system does not purge, unlike `Caches`). If that location is not
+/// writable (some tvOS configurations) it transparently falls back to `Caches`. Reads check the primary location first and
+/// then the legacy `Caches` copy, so a guide cached by an older build is still picked up once.
+///
+/// `loadLatest` returns whatever snapshot exists **regardless of age** so the guide can render on frame 1;
+/// the TTL only drives `isFresh` / `loadValid` (a hint that a background refresh is due).
 public actor EPGCacheStore {
     public struct Snapshot: Codable, Sendable, Equatable {
         public let savedAt: Date
         public let window: EPGTimelineWindow
         public let rows: [EPGChannelRow]
+        /// Lineup channel number -> Emby `/LiveTv` channel id, so `/LiveTv/Programs` can start before the channel index loads.
+        public let channelIdMap: [String: String]
 
-        public init(savedAt: Date, window: EPGTimelineWindow, rows: [EPGChannelRow]) {
+        public init(
+            savedAt: Date,
+            window: EPGTimelineWindow,
+            rows: [EPGChannelRow],
+            channelIdMap: [String: String] = [:]
+        ) {
             self.savedAt = savedAt
             self.window = window
             self.rows = rows
+            self.channelIdMap = channelIdMap
+        }
+
+        enum CodingKeys: String, CodingKey { case savedAt, window, rows, channelIdMap }
+
+        public init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            self.savedAt = try container.decode(Date.self, forKey: .savedAt)
+            self.window = try container.decode(EPGTimelineWindow.self, forKey: .window)
+            self.rows = try container.decode([EPGChannelRow].self, forKey: .rows)
+            // Snapshots written by older builds have no map.
+            self.channelIdMap = try container.decodeIfPresent([String: String].self, forKey: .channelIdMap) ?? [:]
+        }
+
+        /// Real (non-synthesized) programs that have not ended by `now`.
+        public func upcomingRealProgramCount(at now: Date) -> Int {
+            rows.reduce(0) { $0 + $1.upcomingRealProgramCount(at: now) }
         }
     }
 
-    private let fileURL: URL
+    /// What `save` did.
+    public enum SaveOutcome: Sendable, Equatable {
+        case saved
+        /// Written to the legacy `Caches` location because the primary directory was not writable.
+        case savedToFallback
+        /// Not written: the new snapshot was empty or far sparser than the fuller guide already cached.
+        case skippedSparse
+    }
+
+    private let primaryURL: URL
+    private let legacyURL: URL?
     private let ttlSeconds: TimeInterval
     private var memorySnapshot: Snapshot?
 
+    /// - Parameters:
+    ///   - cacheDirectory: Explicit directory (tests). Default: `Application Support/EmbyKit`.
+    ///   - legacyDirectory: Extra read-only / write-fallback directory. Default (when `cacheDirectory` is nil): `Caches`.
     public init(
         cacheDirectory: URL? = nil,
+        legacyDirectory: URL? = nil,
         filename: String = "epg-timeline-cache.json",
         ttlSeconds: TimeInterval = 900
     ) {
-        let baseDir = cacheDirectory
-            ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
-        self.fileURL = baseDir.appendingPathComponent(filename)
+        let fm = FileManager.default
+        if let cacheDirectory {
+            self.primaryURL = cacheDirectory.appendingPathComponent(filename)
+            self.legacyURL = legacyDirectory?.appendingPathComponent(filename)
+        } else {
+            let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+                ?? fm.temporaryDirectory
+            self.primaryURL = support.appendingPathComponent("EmbyKit", isDirectory: true).appendingPathComponent(filename)
+            let caches = legacyDirectory ?? fm.urls(for: .cachesDirectory, in: .userDomainMask).first
+            self.legacyURL = caches?.appendingPathComponent(filename)
+        }
         self.ttlSeconds = max(1, ttlSeconds)
     }
 
-    /// Saves a timeline snapshot to both memory and disk.
-    public func save(window: EPGTimelineWindow, rows: [EPGChannelRow], now: Date = Date()) throws {
-        let snapshot = Snapshot(savedAt: now, window: window, rows: rows)
-        self.memorySnapshot = snapshot
+    /// Where the cache is written first (for diagnostics and tests).
+    public nonisolated var primaryFileURL: URL { primaryURL }
 
-        let directory = fileURL.deletingLastPathComponent()
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    /// Saves a timeline snapshot to memory and disk. A snapshot with no rows, or with less than half the upcoming real
+    /// programs of a fuller guide that is already cached, is skipped so a sparse lineup-only refresh can never clobber it.
+    @discardableResult
+    public func save(
+        window: EPGTimelineWindow,
+        rows: [EPGChannelRow],
+        channelIdMap: [String: String] = [:],
+        now: Date = Date()
+    ) throws -> SaveOutcome {
+        guard !rows.isEmpty else { return .skippedSparse }
+        // Never lose a known channel-id map just because a later snapshot was built before the channel index finished.
+        let existing = loadLatest()
+        var map = channelIdMap
+        if map.isEmpty, let previous = existing?.channelIdMap { map = previous }
+
+        let snapshot = Snapshot(savedAt: now, window: window, rows: rows, channelIdMap: map)
+        if let existing {
+            let existingCount = existing.upcomingRealProgramCount(at: now)
+            let newCount = snapshot.upcomingRealProgramCount(at: now)
+            if existingCount > 0, newCount * 2 < existingCount {
+                return .skippedSparse
+            }
+        }
+        self.memorySnapshot = snapshot
 
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         let data = try encoder.encode(snapshot)
-        try data.write(to: fileURL, options: .atomic)
+        do {
+            try Self.write(data, to: primaryURL)
+            return .saved
+        } catch {
+            guard let legacyURL else { throw error }
+            try Self.write(data, to: legacyURL)
+            return .savedToFallback
+        }
     }
 
-    /// Loads a non-expired snapshot from memory or disk.
-    public func loadValid(now: Date = Date()) -> Snapshot? {
-        if let cached = memorySnapshot, now.timeIntervalSince(cached.savedAt) <= ttlSeconds {
-            return cached
-        }
+    private static func write(_ data: Data, to url: URL) throws {
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try data.write(to: url, options: .atomic)
+    }
 
-        guard let data = try? Data(contentsOf: fileURL) else {
-            return nil
-        }
-
+    /// Loads the cached snapshot **regardless of age** (memory, then Application Support, then the legacy Caches copy).
+    /// Use `isFresh(_:now:)` to decide whether a background refresh is due.
+    public func loadLatest() -> Snapshot? {
+        if let cached = memorySnapshot { return cached }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        guard let decoded = try? decoder.decode(Snapshot.self, from: data) else {
-            return nil
+        var candidates: [Snapshot] = []
+        for url in [primaryURL, legacyURL].compactMap({ $0 }) {
+            if let data = try? Data(contentsOf: url), let decoded = try? decoder.decode(Snapshot.self, from: data) {
+                candidates.append(decoded)
+                // The primary location wins when it exists; the legacy copy is only a one-time fallback.
+                if url == primaryURL { break }
+            }
         }
+        guard let newest = candidates.max(by: { $0.savedAt < $1.savedAt }) else { return nil }
+        self.memorySnapshot = newest
+        return newest
+    }
 
-        guard now.timeIntervalSince(decoded.savedAt) <= ttlSeconds else {
-            return nil
-        }
+    /// Whether `snapshot` is younger than the TTL (a hint only; stale snapshots are still shown).
+    public func isFresh(_ snapshot: Snapshot, now: Date = Date()) -> Bool {
+        now.timeIntervalSince(snapshot.savedAt) <= ttlSeconds
+    }
 
-        self.memorySnapshot = decoded
-        return decoded
+    /// Loads the snapshot only while it is within the TTL.
+    public func loadValid(now: Date = Date()) -> Snapshot? {
+        guard let snapshot = loadLatest(), isFresh(snapshot, now: now) else { return nil }
+        return snapshot
     }
 
     /// Filters cached rows off the main thread by tier, sourceId, and optional search text.
@@ -435,11 +580,11 @@ public actor EPGCacheStore {
         }
     }
 
-    /// Clears both the in-memory snapshot and the on-disk JSON file.
+    /// Clears the in-memory snapshot and the on-disk JSON files (primary and legacy).
     public func clear() throws {
         memorySnapshot = nil
-        if FileManager.default.fileExists(atPath: fileURL.path) {
-            try FileManager.default.removeItem(at: fileURL)
+        for url in [primaryURL, legacyURL].compactMap({ $0 }) where FileManager.default.fileExists(atPath: url.path) {
+            try FileManager.default.removeItem(at: url)
         }
     }
 }
