@@ -107,4 +107,56 @@ final class EmbyDecodingTests: XCTestCase {
         XCTAssertNotNil(channel.currentProgram?.startDate)
         XCTAssertNotNil(channel.currentProgram?.endDate)
     }
+
+    func testDecodeMediaStreamAspectRatioAndInterlaced() throws {
+        let json = """
+        {
+          "Id": "ms-1",
+          "Container": "ts",
+          "SupportsDirectPlay": true,
+          "MediaStreams": [
+            {
+              "Index": 0,
+              "Type": "Video",
+              "Codec": "mpeg2video",
+              "Width": 720,
+              "Height": 480,
+              "AspectRatio": "4:3",
+              "IsInterlaced": true
+            },
+            {
+              "Index": 1,
+              "Type": "Audio",
+              "Codec": "ac3",
+              "Language": "eng"
+            }
+          ]
+        }
+        """.data(using: .utf8)!
+
+        let source = try decoder.decode(MediaSourceDto.self, from: json)
+        let video = try XCTUnwrap(source.primaryVideoStream)
+        XCTAssertEqual(video.width, 720)
+        XCTAssertEqual(video.height, 480)
+        XCTAssertEqual(video.aspectRatio, "4:3")
+        XCTAssertEqual(video.isInterlaced, true)
+        XCTAssertEqual(video.parsedAspectRatio ?? 0, 4.0 / 3.0, accuracy: 0.001)
+    }
+
+    func testDecodeMediaStreamMissingAspectRatioAndInterlaced() throws {
+        let json = """
+        {
+          "Index": 0,
+          "Type": "Video",
+          "Codec": "h264",
+          "Width": 1920,
+          "Height": 1080
+        }
+        """.data(using: .utf8)!
+
+        let stream = try decoder.decode(MediaStreamDto.self, from: json)
+        XCTAssertNil(stream.aspectRatio)
+        XCTAssertNil(stream.isInterlaced)
+        XCTAssertEqual(stream.parsedAspectRatio ?? 0, 16.0 / 9.0, accuracy: 0.001)
+    }
 }

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Protocol abstracting media server operations so Emby and future Jellyfin adapters
+/// Protocol abstracting media server operations so the Emby client and the Jellyfin adapter
 /// can share the same tvOS UI and playback layers.
 public protocol MediaServerProvider: Sendable {
     var kind: MediaServerKind { get }
@@ -8,6 +8,10 @@ public protocol MediaServerProvider: Sendable {
     var session: AuthSession? { get }
 
     func fetchPublicSystemInfo() async throws -> PublicSystemInfo
+
+    /// Backend capabilities (WBRB plugin on Emby, plain server on Jellyfin). Never throws: any failure to probe
+    /// (HTTP 404, network error) yields capabilities without optional features.
+    func fetchCapabilities() async -> MediaServerCapabilities
     func authenticate(username: String, password: String) async throws -> AuthenticationResult
     func fetchUserViews() async throws -> [MediaFolder]
     func fetchContinueWatching(limit: Int) async throws -> [BaseItemDto]

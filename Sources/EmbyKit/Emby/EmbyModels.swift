@@ -29,19 +29,23 @@ public struct PublicSystemInfo: Codable, Sendable, Equatable {
     public let version: String
     public let localAddress: String?
     public let wanAddress: String?
+    /// Jellyfin reports "Jellyfin Server"; Emby (4.8 and older at least) omits it.
+    public let productName: String?
 
     public init(
         id: String,
         serverName: String,
         version: String,
         localAddress: String? = nil,
-        wanAddress: String? = nil
+        wanAddress: String? = nil,
+        productName: String? = nil
     ) {
         self.id = id
         self.serverName = serverName
         self.version = version
         self.localAddress = localAddress
         self.wanAddress = wanAddress
+        self.productName = productName
     }
 
     enum CodingKeys: String, CodingKey {
@@ -50,6 +54,7 @@ public struct PublicSystemInfo: Codable, Sendable, Equatable {
         case version = "Version"
         case localAddress = "LocalAddress"
         case wanAddress = "WanAddress"
+        case productName = "ProductName"
     }
 }
 
@@ -175,9 +180,12 @@ public struct MediaStreamDto: Codable, Sendable, Equatable, Hashable {
     public let displayTitle: String?
     public let width: Int?
     public let height: Int?
+    public let aspectRatio: String?
+    public let isInterlaced: Bool?
 
     public init(index: Int? = nil, type: String? = nil, codec: String? = nil, language: String? = nil,
-                displayTitle: String? = nil, width: Int? = nil, height: Int? = nil) {
+                displayTitle: String? = nil, width: Int? = nil, height: Int? = nil,
+                aspectRatio: String? = nil, isInterlaced: Bool? = nil) {
         self.index = index
         self.type = type
         self.codec = codec
@@ -185,6 +193,29 @@ public struct MediaStreamDto: Codable, Sendable, Equatable, Hashable {
         self.displayTitle = displayTitle
         self.width = width
         self.height = height
+        self.aspectRatio = aspectRatio
+        self.isInterlaced = isInterlaced
+    }
+
+    /// Parsed numeric aspect ratio from `aspectRatio` (e.g. "4:3" -> 1.333, "16:9" -> 1.778),
+    /// falling back to `width / height` when available.
+    public var parsedAspectRatio: Double? {
+        if let raw = aspectRatio?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            let parts = raw.split(separator: ":")
+            if parts.count == 2,
+               let w = Double(parts[0].trimmingCharacters(in: .whitespaces)),
+               let h = Double(parts[1].trimmingCharacters(in: .whitespaces)),
+               w > 0, h > 0 {
+                return w / h
+            }
+            if let numeric = Double(raw), numeric > 0 {
+                return numeric
+            }
+        }
+        if let w = width, let h = height, w > 0, h > 0 {
+            return Double(w) / Double(h)
+        }
+        return nil
     }
 
     enum CodingKeys: String, CodingKey {
@@ -195,6 +226,8 @@ public struct MediaStreamDto: Codable, Sendable, Equatable, Hashable {
         case displayTitle = "DisplayTitle"
         case width = "Width"
         case height = "Height"
+        case aspectRatio = "AspectRatio"
+        case isInterlaced = "IsInterlaced"
     }
 }
 
@@ -232,7 +265,8 @@ public struct MediaSourceDto: Codable, Sendable, Equatable, Hashable, Identifiab
         self.mediaStreams = mediaStreams
     }
 
-    public var videoCodec: String? { mediaStreams?.first { $0.type == "Video" }?.codec?.lowercased() }
+    public var primaryVideoStream: MediaStreamDto? { mediaStreams?.first { $0.type == "Video" } }
+    public var videoCodec: String? { primaryVideoStream?.codec?.lowercased() }
     public var audioCodecs: [String] { (mediaStreams ?? []).filter { $0.type == "Audio" }.compactMap { $0.codec?.lowercased() } }
 
     enum CodingKeys: String, CodingKey {

@@ -209,14 +209,18 @@ public struct LiveStreamResolution: Sendable, Equatable {
     public let url: URL
     public let kind: Kind
     public let note: String?
+    /// The server-side limits (for example the Multi-View 720p / 4 Mbps cap) baked into `url`. `nil` when the stream is a
+    /// third-party URL, WBRB direct HLS or raw MPEG-TS, where only the client-side AVPlayer cap can apply.
+    public let appliedProfile: PlaybackProfile?
 
     /// true when playing the WBRB v1.1.1 native HLS endpoint (as opposed to Emby PlaybackInfo or a third-party URL).
     public var isDirectWBRBHLS: Bool { kind == .wbrbDirectHLS }
 
-    public init(url: URL, kind: Kind, note: String? = nil) {
+    public init(url: URL, kind: Kind, note: String? = nil, appliedProfile: PlaybackProfile? = nil) {
         self.url = url
         self.kind = kind
         self.note = note
+        self.appliedProfile = appliedProfile
     }
 }
 
@@ -226,12 +230,15 @@ struct PlaybackInfoResponse: Decodable, Sendable {
         let path: String?
         let transcodingUrl: String?
         let supportsTranscoding: Bool?
+        /// Jellyfin live TV: the opened live stream that the HLS URL must reference.
+        let liveStreamId: String?
 
         enum CodingKeys: String, CodingKey {
             case id = "Id"
             case path = "Path"
             case transcodingUrl = "TranscodingUrl"
             case supportsTranscoding = "SupportsTranscoding"
+            case liveStreamId = "LiveStreamId"
         }
     }
 
@@ -257,7 +264,14 @@ extension EmbyClient {
     /// - Streams hosted by this Emby/WBRB server go through Emby `PlaybackInfo` and an HLS master playlist that is
     ///   preflighted (master **and** first variant) so a failing transcode is detected before `AVPlayer` opens it.
     ///   If that fails, the raw WBRB MPEG-TS URL (with `api_key`) is returned with an explanatory note.
-    public func resolveLiveStream(lineupStreamURL: URL, embyChannelId: String?) async -> LiveStreamResolution {
+    ///
+    /// - Parameter profile: transcoding limits for the HLS stream Emby / Jellyfin produces (Multi-View passes
+    ///   `.multiView`: 720p at 4 Mbps H.264). Third-party URLs and the raw MPEG-TS fallback cannot be capped.
+    public func resolveLiveStream(
+        lineupStreamURL: URL,
+        embyChannelId: String?,
+        profile: PlaybackProfile = .standard
+    ) async -> LiveStreamResolution {
         guard isHostedByThisServer(lineupStreamURL) else {
             return LiveStreamResolution(url: lineupStreamURL, kind: .direct)
         }
@@ -270,13 +284,13 @@ extension EmbyClient {
             )
         }
         do {
-            let hls = try await validatedHLSURL(channelId: embyChannelId)
-            return LiveStreamResolution(url: hls, kind: .embyHLS)
+            let hls = try await validatedHLSURL(channelId: embyChannelId, profile: profile)
+            return LiveStreamResolution(url: hls, kind: .embyHLS, appliedProfile: profile.isConstrained ? profile : nil)
         } catch {
             return LiveStreamResolution(
                 url: rawURL,
                 kind: .transportStreamFallback,
-                note: "Emby HLS unavailable (\(error.localizedDescription)); using the raw WBRB stream."
+                note: "\(connection.kind == .jellyfin ? "Jellyfin" : "Emby") HLS unavailable (\(error.localizedDescription)); using the raw WBRB stream."
             )
         }
     }
@@ -300,12 +314,9 @@ extension EmbyClient {
         return components.url ?? url
     }
 
-    private func validatedHLSURL(channelId: String) async throws -> URL {
+    private func validatedHLSURL(channelId: String, profile: PlaybackProfile) async throws -> URL {
         let userId = session?.userId
-        var infoQuery: [URLQueryItem] = []
-        if let userId { infoQuery.append(URLQueryItem(name: "UserId", value: userId)) }
-        let infoRequest = try makeRequest(path: "/emby/Items/\(channelId)/PlaybackInfo", queryItems: infoQuery,
-                                          timeout: EmbyClient.liveStreamOpenTimeout)
+        let infoRequest = try makeLivePlaybackInfoRequest(channelId: channelId, userId: userId, profile: profile)
         let info = try await sendAndDecode(PlaybackInfoResponse.self, request: infoRequest)
         guard let source = info.mediaSources.first else {
             throw EmbyClientError.invalidResponse
@@ -314,7 +325,8 @@ extension EmbyClient {
         let masterURL: URL
         if let transcoding = source.transcodingUrl, !transcoding.isEmpty,
            let url = absoluteServerURL(forServerPath: transcoding) {
-            masterURL = isHostedByThisServer(url) ? appendingAPIKey(to: url) : url
+            let hosted = isHostedByThisServer(url) ? appendingAPIKey(to: url) : url
+            masterURL = profile.applying(to: hosted)
         } else {
             var query: [URLQueryItem] = [
                 URLQueryItem(name: "MediaSourceId", value: source.id),
@@ -327,13 +339,16 @@ extension EmbyClient {
                 URLQueryItem(name: "BreakOnNonKeyFrames", value: "true"),
                 URLQueryItem(name: "PlaySessionId", value: info.playSessionId ?? UUID().uuidString)
             ]
+            if let liveStreamId = source.liveStreamId, !liveStreamId.isEmpty {
+                query.append(URLQueryItem(name: "LiveStreamId", value: liveStreamId))
+            }
             if let token = session?.accessToken {
                 query.append(URLQueryItem(name: "api_key", value: token))
             }
             guard let url = buildURL(path: "/emby/Videos/\(channelId)/master.m3u8", queryItems: query) else {
                 throw EmbyClientError.invalidURL("/emby/Videos/\(channelId)/master.m3u8")
             }
-            masterURL = url
+            masterURL = profile.applying(to: url)
         }
 
         let master = try await fetchPlaylist(masterURL)
@@ -345,6 +360,29 @@ extension EmbyClient {
         }
         _ = try await fetchPlaylist(variantURL)
         return masterURL
+    }
+
+    /// Emby answers a plain GET; Jellyfin only produces a transcoding URL (and opens a live stream) for a POST that carries
+    /// a DeviceProfile. Either way a constrained profile also sets `MaxStreamingBitrate`.
+    func makeLivePlaybackInfoRequest(channelId: String, userId: String?, profile: PlaybackProfile) throws -> URLRequest {
+        var infoQuery: [URLQueryItem] = []
+        if let userId { infoQuery.append(URLQueryItem(name: "UserId", value: userId)) }
+        if let peak = profile.peakBitRate {
+            infoQuery.append(URLQueryItem(name: "MaxStreamingBitrate", value: String(peak)))
+        }
+        guard connection.kind == .jellyfin else {
+            return try makeRequest(path: "/emby/Items/\(channelId)/PlaybackInfo", queryItems: infoQuery,
+                                   timeout: EmbyClient.liveStreamOpenTimeout)
+        }
+        infoQuery.append(URLQueryItem(name: "AutoOpenLiveStream", value: "true"))
+        var request = try makeRequest(path: "/emby/Items/\(channelId)/PlaybackInfo", method: "POST", queryItems: infoQuery,
+                                      timeout: EmbyClient.liveStreamOpenTimeout)
+        let body = JellyfinDeviceProfile.playbackInfoBody(
+            userId: userId, profile: profile, autoOpenLiveStream: true, enableDirectPlay: false
+        )
+        request.httpBody = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        return request
     }
 
     private func fetchPlaylist(_ url: URL) async throws -> String {
@@ -368,7 +406,12 @@ extension EmbyClient {
     private func absoluteServerURL(forServerPath path: String) -> URL? {
         if path.lowercased().hasPrefix("http") { return URL(string: path) }
         let normalized = path.hasPrefix("/") ? path : "/" + path
-        let prefixed = normalized.lowercased().hasPrefix("/emby/") ? normalized : "/emby" + normalized
+        let prefixed: String
+        if connection.kind == .jellyfin {
+            prefixed = apiPath(normalized)
+        } else {
+            prefixed = normalized.lowercased().hasPrefix("/emby/") ? normalized : "/emby" + normalized
+        }
         guard var components = URLComponents(url: connection.baseURL, resolvingAgainstBaseURL: false) else { return nil }
         let parts = prefixed.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
         components.path = (components.path) + String(parts[0])

@@ -4,6 +4,10 @@ import FoundationNetworking
 #endif
 
 /// Emby 4.10+ REST API client conforming to `MediaServerProvider`.
+///
+/// This type is the shared REST engine for the Emby family of servers: Emby serves its API under `/emby`, Jellyfin serves
+/// the same routes from the root. When `connection.kind == .jellyfin` every `/emby/...` path is sent without the prefix and the
+/// request carries Jellyfin's `Authorization: MediaBrowser ...` header (see `JellyfinAdapter`).
 public struct EmbyClient: MediaServerProvider {
     public let kind: MediaServerKind = .emby
     public let connection: ServerConnection
@@ -31,6 +35,23 @@ public struct EmbyClient: MediaServerProvider {
     public func fetchPublicSystemInfo() async throws -> PublicSystemInfo {
         let request = try makeRequest(path: "/emby/System/Info/Public", requiresAuth: false)
         return try await sendAndDecode(PublicSystemInfo.self, request: request)
+    }
+
+    /// Backend capabilities. Never throws: an unreachable or unsupported probe (HTTP 404, decoding failure, network
+    /// error) just means "no WBRB plugin". Emby probes the WBRB plugin; Jellyfin never has one and skips the probe.
+    public func fetchCapabilities() async -> MediaServerCapabilities {
+        let info = try? await fetchPublicSystemInfo()
+        var rightBack: RightBackCapabilities?
+        if connection.kind == .emby {
+            let wbrb = RightBackClient(connection: connection, session: session, transport: transport)
+            rightBack = (try? await wbrb.detectCapabilities()) ?? nil
+        }
+        return MediaServerCapabilities(
+            kind: connection.kind,
+            serverName: info?.serverName,
+            version: info?.version,
+            rightBack: rightBack
+        )
     }
 
     public func authenticate(username: String, password: String) async throws -> AuthenticationResult {
@@ -113,6 +134,16 @@ public struct EmbyClient: MediaServerProvider {
 
     /// Builds an HLS master playlist URL for VOD or Live TV playback via AVPlayer.
     public func hlsStreamURL(for itemId: String, mediaSourceId: String? = nil) -> URL? {
+        hlsStreamURL(for: itemId, mediaSourceId: mediaSourceId, profile: .standard)
+    }
+
+    /// HLS master playlist URL with the transcoding limits of `profile` (for example 720p at 4 Mbps in Multi-View).
+    public func hlsStreamURL(for itemId: String, mediaSourceId: String?, profile: PlaybackProfile) -> URL? {
+        guard let url = hlsStreamURLUnconstrained(for: itemId, mediaSourceId: mediaSourceId) else { return nil }
+        return profile.applying(to: url)
+    }
+
+    private func hlsStreamURLUnconstrained(for itemId: String, mediaSourceId: String?) -> URL? {
         var queryItems: [URLQueryItem] = [
             URLQueryItem(name: "DeviceId", value: connection.deviceId),
             URLQueryItem(name: "VideoCodec", value: "h264,hevc"),
@@ -161,10 +192,19 @@ public struct EmbyClient: MediaServerProvider {
         return session
     }
 
+    /// Emby serves its REST API under `/emby`; Jellyfin serves the identical routes from the root.
+    func apiPath(_ path: String) -> String {
+        guard connection.kind == .jellyfin else { return path }
+        let lower = path.lowercased()
+        if lower == "/emby" { return "/" }
+        if lower.hasPrefix("/emby/") { return String(path.dropFirst("/emby".count)) }
+        return path
+    }
+
     func buildURL(path: String, queryItems: [URLQueryItem] = []) -> URL? {
         var components = URLComponents(url: connection.baseURL, resolvingAgainstBaseURL: false)
         let basePath = components?.path ?? ""
-        components?.path = basePath + path
+        components?.path = basePath + apiPath(path)
         if !queryItems.isEmpty {
             components?.queryItems = queryItems
         }
@@ -196,7 +236,7 @@ public struct EmbyClient: MediaServerProvider {
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue(
             connection.authorizationHeader(accessToken: session?.accessToken),
-            forHTTPHeaderField: "X-Emby-Authorization"
+            forHTTPHeaderField: connection.kind == .jellyfin ? "Authorization" : "X-Emby-Authorization"
         )
         if let token = session?.accessToken {
             request.setValue(token, forHTTPHeaderField: "X-Emby-Token")

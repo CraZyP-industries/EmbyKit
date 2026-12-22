@@ -168,6 +168,14 @@ extension EmbyClient {
         return false
     }
 
+    /// Starts a cold WBRB channel's stream (the first playlist request makes the server spin up ffmpeg, 4 to 15 s) without
+    /// playing it, so the real tune a moment later finds a warm playlist and resolves in about 150 ms.
+    @discardableResult
+    public func warmDirectHLS(hlsPath: String?, hlsUrl: String?, timeout: TimeInterval = 25) async -> Bool {
+        guard let url = directWBRBHLSURL(hlsPath: hlsPath, hlsUrl: hlsUrl) else { return false }
+        return await awaitPlayableDirectHLS(url: url, minSegments: 1, timeout: timeout)
+    }
+
     /// Resolves a lineup channel, preferring the WBRB v1.1.1 native HLS endpoint when the channel advertises one.
     ///
     /// Direct HLS needs no Emby channel id or PlaybackInfo/ffprobe round trip, which is what cuts tune time on a warm
@@ -180,13 +188,14 @@ extension EmbyClient {
         embyChannelId: String?,
         hlsPath: String?,
         hlsUrl: String?,
-        preferDirectHLS: Bool = true
+        preferDirectHLS: Bool = true,
+        profile: PlaybackProfile = .standard
     ) async -> LiveStreamResolution {
         if preferDirectHLS, let direct = directWBRBHLSURL(hlsPath: hlsPath, hlsUrl: hlsUrl) {
             if await awaitPlayableDirectHLS(url: direct) {
                 return LiveStreamResolution(url: direct, kind: .wbrbDirectHLS)
             }
         }
-        return await resolveLiveStream(lineupStreamURL: lineupStreamURL, embyChannelId: embyChannelId)
+        return await resolveLiveStream(lineupStreamURL: lineupStreamURL, embyChannelId: embyChannelId, profile: profile)
     }
 }
