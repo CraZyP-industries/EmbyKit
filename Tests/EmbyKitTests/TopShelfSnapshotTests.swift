@@ -133,9 +133,13 @@ final class TopShelfSnapshotTests: XCTestCase {
         XCTAssertEqual(media.deepLink, "rightbacktv://play/42")
     }
 
-    func testAppGroupInitializerReturnsNilWhenUnavailable() {
-        // App Groups require an Apple entitlement; Linux has no container API, so this must fail closed.
+    func testAppGroupInitializerReturnsNilWhenUnavailable() throws {
+        #if os(Linux)
+        // Linux Foundation has no App Group container API, so this initializer must fail closed.
         XCTAssertNil(TopShelfSnapshotStore(appGroupIdentifier: "group.invalid.embykit.tests"))
+        #else
+        throw XCTSkip("Apple FileManager can still vend a Group Containers path without an entitlement.")
+        #endif
     }
 
     func testDemoSnapshotIsNeverEmpty() {
