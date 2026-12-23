@@ -353,9 +353,33 @@ extension EPGChannelRow {
         programs.reduce(0) { $0 + ((!$1.isSynthesized && $1.endDate > now) ? 1 : 0) }
     }
 
+    /// Overlays WBRB's live `currentProgram` and `nextProgram` onto `slots` for WBRB virtual channels
+    /// (`channel.isWbrbVirtual`), replacing any stale Emby XMLTV slots that overlap WBRB's live schedule.
+    public static func overlayingWBRBLivePrograms(
+        channel: LineupChannel,
+        onto slots: [EPGProgramSlot]
+    ) -> [EPGProgramSlot] {
+        guard channel.isWbrbVirtual else { return slots }
+        var liveSlots: [EPGProgramSlot] = []
+        if let current = channel.currentProgram {
+            liveSlots.append(EPGProgramSlot(channelNumber: channel.number, program: current, category: channel.group))
+        }
+        if let next = channel.nextProgram {
+            liveSlots.append(EPGProgramSlot(channelNumber: channel.number, program: next, category: channel.group))
+        }
+        guard !liveSlots.isEmpty else { return slots }
+        let liveStart = liveSlots.map(\.startDate).min() ?? .distantFuture
+        let liveEnd = liveSlots.map(\.endDate).max() ?? .distantPast
+        let nonOverlapping = slots.filter { slot in
+            !slot.isSynthesized && (slot.startDate >= liveEnd || slot.endDate <= liveStart)
+        }
+        return (liveSlots + nonOverlapping).sorted { $0.startDate < $1.startDate }
+    }
+
     /// Non-destructive refresh of one row: takes the fresh lineup metadata (name, logo, stream URL, now/next) but keeps
     /// an already-loaded multi-hour schedule from `existing` while it is still current, so a lineup refresh never wipes
     /// schedules that were fetched from `/LiveTv/Programs` (or hydrated from the disk cache).
+    /// For WBRB virtual channels, fresh live `currentProgram`/`nextProgram` always override overlapping stale slots.
     public static func merging(
         fresh channel: LineupChannel,
         existing: EPGChannelRow?,
@@ -368,6 +392,10 @@ extension EPGChannelRow {
               existing.programs.count > freshRow.programs.count,
               existing.upcomingRealProgramCount(at: now) > 0 else {
             return freshRow
+        }
+        if channel.isWbrbVirtual, (channel.currentProgram != nil || channel.nextProgram != nil) {
+            let merged = overlayingWBRBLivePrograms(channel: channel, onto: existing.programs)
+            return EPGChannelRow(channel: channel, programs: merged)
         }
         return EPGChannelRow(channel: channel, programs: existing.programs)
     }

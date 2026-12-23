@@ -495,7 +495,8 @@ extension EPGChannelRow {
         guard !slots.isEmpty else {
             return EPGChannelRow.from(channel: channel, window: window)
         }
-        return EPGChannelRow(channel: channel, programs: slots)
+        let merged = overlayingWBRBLivePrograms(channel: channel, onto: slots)
+        return EPGChannelRow(channel: channel, programs: merged)
     }
 }
 

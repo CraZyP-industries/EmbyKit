@@ -184,4 +184,69 @@ final class EPGTimelineTests: XCTestCase {
         let afterClear = await reloadedStore.loadValid(now: now)
         XCTAssertNil(afterClear)
     }
+
+    func testWBRBVirtualChannelPrefersLiveLineupOverStaleEmbyXMLTV() {
+        let now = Date(timeIntervalSince1970: 1_700_000_900)
+        let window = EPGTimelineWindow(
+            startDate: now.addingTimeInterval(-900),
+            endDate: now.addingTimeInterval(3600 * 4)
+        )
+        let wbrbCurrent = LineupProgram(
+            title: "The Twilight Zone",
+            subTitle: "A Little Sleep",
+            startUtc: now.addingTimeInterval(-600),
+            endUtc: now.addingTimeInterval(1200)
+        )
+        let wbrbNext = LineupProgram(
+            title: "The Adventures of Ozzie & Harriet",
+            startUtc: now.addingTimeInterval(1200),
+            endUtc: now.addingTimeInterval(3000)
+        )
+        let wnbc = LineupChannel(
+            number: "4",
+            name: "WNBC 4 (NBC)",
+            tier: .local,
+            streamUrl: "http://192.168.1.244:9096/emby/RightBack/LiveTv/Stream/4",
+            isWbrbVirtual: true,
+            currentProgram: wbrbCurrent,
+            nextProgram: wbrbNext
+        )
+        let staleEmbyPrograms = [
+            LiveTVProgram(
+                id: "stale-1",
+                channelId: "emby-4",
+                name: "Alfred Hitchcock Presents",
+                startDate: now.addingTimeInterval(-900),
+                endDate: now.addingTimeInterval(900)
+            ),
+            LiveTVProgram(
+                id: "future-1",
+                channelId: "emby-4",
+                name: "Late Night Movie",
+                startDate: now.addingTimeInterval(3600),
+                endDate: now.addingTimeInterval(7200)
+            )
+        ]
+
+        let liveRow = EPGChannelRow.live(channel: wnbc, embyPrograms: staleEmbyPrograms, window: window)
+        XCTAssertEqual(liveRow.currentProgram(at: now)?.title, "The Twilight Zone")
+        XCTAssertEqual(liveRow.nextProgram(at: now)?.title, "The Adventures of Ozzie & Harriet")
+        XCTAssertTrue(liveRow.programs.contains { $0.title == "Late Night Movie" })
+        XCTAssertFalse(liveRow.programs.contains { $0.title == "Alfred Hitchcock Presents" })
+
+        // Verify merging() also updates stale cached rows with fresh WBRB live programs
+        let staleExisting = EPGChannelRow(
+            channel: wnbc,
+            programs: [
+                EPGProgramSlot(channelNumber: "4", title: "Alfred Hitchcock Presents", startDate: now.addingTimeInterval(-900), endDate: now.addingTimeInterval(900)),
+                EPGProgramSlot(channelNumber: "4", title: "Stale Slot 2", startDate: now.addingTimeInterval(900), endDate: now.addingTimeInterval(2700)),
+                EPGProgramSlot(channelNumber: "4", title: "Late Night Movie", startDate: now.addingTimeInterval(3600), endDate: now.addingTimeInterval(7200)),
+                EPGProgramSlot(channelNumber: "4", title: "Overnight Classic", startDate: now.addingTimeInterval(7200), endDate: now.addingTimeInterval(10800))
+            ]
+        )
+        let merged = EPGChannelRow.merging(fresh: wnbc, existing: staleExisting, window: window, now: now)
+        XCTAssertEqual(merged.currentProgram(at: now)?.title, "The Twilight Zone")
+        XCTAssertEqual(merged.nextProgram(at: now)?.title, "The Adventures of Ozzie & Harriet")
+        XCTAssertTrue(merged.programs.contains { $0.title == "Late Night Movie" })
+    }
 }
