@@ -8,7 +8,7 @@ Designed with a clean `MediaServerProvider` protocol so future **Jellyfin** adap
 
 - **`MediaServerProvider` Protocol**: Swift 6 `Sendable` abstraction covering authentication, public server info, VOD libraries, Continue Watching, Live TV channels/EPG, stream URLs, and artwork URLs.
 - **`EmbyClient`**: Native Emby 4.10 REST API client using `X-Emby-Authorization` and `X-Emby-Token` headers, HLS & direct stream URL builders, and flexible .NET ISO-8601 date decoding (including 7-digit fractional UTC timestamps).
-- **`RightBackClient`**: Auto-detects the [We'll Be Right Back](https://github.com/crazyp83/emby-right-back) plugin (`GET /emby/RightBack/Capabilities`, degrading cleanly to `nil` on vanilla Emby/Jellyfin servers) and consumes its v1.1 client endpoints:
+- **`RightBackClient`**: Auto-detects the [We'll Be Right Back](https://github.com/CraZyP-industries/emby-right-back) plugin (`GET /emby/RightBack/Capabilities`, degrading cleanly to `nil` on vanilla Emby/Jellyfin servers) and consumes its v1.1 client endpoints:
   - `/emby/RightBack/Client/Lineup` (tier-tagged local/WBRB/FAST channels + now/next EPG)
   - `/emby/RightBack/Client/TopShelf` (Apple TV Top Shelf items with `wbrb://channel/<number>` deep links)
   - `/emby/RightBack/Client/Health` (periodic stream health summaries & per-stream status)
@@ -64,3 +64,7 @@ Both `wbrb://` (plugin-native) and `rightbacktv://` (app-native) schemes are sup
 ## License
 
 MIT License — Copyright (c) 2026 Paul Doyle / CraZyP Industries LLC. See [LICENSE](LICENSE).
+
+---
+
+Built by [CraZyP Productions](https://crazypproductions.com), a division of [CraZyP Industries LLC](https://crazypindustries.com). EmbyKit powers [RightBack TV](https://crazypproductions.com/rightbacktv) for Apple TV.
