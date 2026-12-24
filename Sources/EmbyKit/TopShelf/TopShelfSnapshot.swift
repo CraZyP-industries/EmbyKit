@@ -209,11 +209,17 @@ public struct TopShelfSnapshotStore: Sendable {
     }
 
     /// Resolves the App Group container; returns `nil` when the group is unavailable (missing entitlement).
+    /// App Groups are an Apple platform feature, so this initializer always returns `nil` on Linux.
     public init?(appGroupIdentifier: String) {
+        #if os(iOS) || os(tvOS) || os(macOS) || os(watchOS) || os(visionOS)
         guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupIdentifier) else {
             return nil
         }
         self.directory = container.appendingPathComponent("Library/Application Support/RightBackTV", isDirectory: true)
+        #else
+        _ = appGroupIdentifier
+        return nil
+        #endif
     }
 
     public var fileURL: URL { directory.appendingPathComponent(Self.fileName) }
