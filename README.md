@@ -8,6 +8,7 @@ Designed with a clean `MediaServerProvider` protocol so future **Jellyfin** adap
 
 - **`MediaServerProvider` Protocol**: Swift 6 `Sendable` abstraction covering authentication, public server info, VOD libraries, Continue Watching, Live TV channels/EPG, stream URLs, and artwork URLs.
 - **`EmbyClient`**: Native Emby 4.10 REST API client using `X-Emby-Authorization` and `X-Emby-Token` headers, HLS & direct stream URL builders, and flexible .NET ISO-8601 date decoding (including 7-digit fractional UTC timestamps).
+- **Control Foundation (v1.1)**: Per-install `deviceId` helpers, Emby Sessions listing and remote-control REST APIs, a Swift 6 WebSocket client (`/embywebsocket`), and Live TV `PlaybackReport` payloads so companion apps can steer Apple TV sessions.
 - **`RightBackClient`**: Auto-detects the [We'll Be Right Back](https://github.com/CraZyP-industries/emby-right-back) plugin (`GET /emby/RightBack/Capabilities`, degrading cleanly to `nil` on vanilla Emby/Jellyfin servers) and consumes its v1.1 client endpoints:
   - `/emby/RightBack/Client/Lineup` (tier-tagged local/WBRB/FAST channels + now/next EPG)
   - `/emby/RightBack/Client/TopShelf` (Apple TV Top Shelf items with `wbrb://channel/<number>` deep links)
@@ -60,7 +61,7 @@ Both `wbrb://` (plugin-native) and `rightbacktv://` (app-native) schemes are sup
 ## Roadmap
 
 - **v1.0**: Emby 4.10 + WBRB v1.1 full client coverage + deep links.
-- **v1.1**: Jellyfin `MediaServerProvider` adapter (protocol-compatible drop-in).
+- **v1.1**: Control Foundation (device identity, Sessions remote control, WebSocket) plus Jellyfin `MediaServerProvider` adapter.
 - **v1.13.1**: WBRB Phase 4 on-demand live-style broadcast session client.
 
 ## License

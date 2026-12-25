@@ -1,9 +1,76 @@
 import Foundation
+#if canImport(UIKit) && !os(macOS)
+import UIKit
+#endif
 
 /// Supported media server backends.
 public enum MediaServerKind: String, Codable, Sendable, Equatable, Hashable {
     case emby
     case jellyfin
+}
+
+/// Alias matching the historical `ServerConfiguration.swift` filename.
+public typealias ServerConfiguration = ServerConnection
+
+/// Stable per-install device identity used in `X-Emby-Authorization` and WebSocket URLs.
+public enum DeviceIdentity: Sendable {
+    /// `UserDefaults` key for the persisted per-install device id.
+    public static let storageKey = "embykit.deviceId"
+
+    /// Returns the persisted device id, generating and storing a UUID on first use.
+    public static func persistedDeviceId(
+        defaults: UserDefaults = .standard,
+        key: String = storageKey
+    ) -> String {
+        if let existing = defaults.string(forKey: key)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !existing.isEmpty {
+            return existing
+        }
+        let generated = UUID().uuidString
+        defaults.set(generated, forKey: key)
+        return generated
+    }
+
+    /// Generates a new UUID device id without persisting it.
+    public static func generateDeviceId() -> String {
+        UUID().uuidString
+    }
+
+    /// Best-effort human device name (`Living Room`, `Paul's iPhone`, hostname on Linux).
+    /// Callers that know a friendlier name (for example `"Living Room Apple TV"`) should pass it explicitly.
+    public static func currentDeviceName() -> String {
+        #if os(iOS) || os(tvOS) || os(visionOS)
+        if let uiName = uiKitDeviceName(), !uiName.isEmpty {
+            return uiName
+        }
+        #elseif os(macOS)
+        if let localized = Host.current().localizedName?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !localized.isEmpty {
+            return localized
+        }
+        if let name = Host.current().name?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !name.isEmpty {
+            return name
+        }
+        #endif
+        return fallbackHostName()
+    }
+
+    private static func fallbackHostName() -> String {
+        let host = ProcessInfo.processInfo.hostName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return host.isEmpty ? "EmbyKit Device" : host
+    }
+
+    #if os(iOS) || os(tvOS) || os(visionOS)
+    /// `UIDevice` is MainActor-isolated in Swift 6; read it only when already on the main thread.
+    private static func uiKitDeviceName() -> String? {
+        guard Thread.isMainThread else { return nil }
+        return MainActor.assumeIsolated {
+            let name = UIDevice.current.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            return name.isEmpty ? nil : name
+        }
+    }
+    #endif
 }
 
 /// Connection metadata for an Emby or Jellyfin server.
@@ -43,6 +110,44 @@ public struct ServerConnection: Codable, Sendable, Equatable, Hashable {
             parts.append("Token=\"" + accessToken + "\"")
         }
         return parts.joined(separator: ", ")
+    }
+
+    /// Builds a connection that identifies this install with a persisted UUID `deviceId` and a real device name.
+    /// Existing `ServerConnection(...)` defaults (`rightback-tv-default` / `Apple TV`) stay unchanged.
+    public static func forCurrentDevice(
+        baseURL: URL,
+        kind: MediaServerKind = .emby,
+        clientName: String = "RightBack TV",
+        deviceName: String? = nil,
+        deviceId: String? = nil,
+        appVersion: String = "1.0.0",
+        defaults: UserDefaults = .standard
+    ) -> ServerConnection {
+        ServerConnection(
+            baseURL: baseURL,
+            kind: kind,
+            clientName: clientName,
+            deviceName: deviceName ?? DeviceIdentity.currentDeviceName(),
+            deviceId: deviceId ?? DeviceIdentity.persistedDeviceId(defaults: defaults),
+            appVersion: appVersion
+        )
+    }
+
+    /// Returns a copy of this connection with updated device identity fields.
+    public func withDeviceIdentity(
+        deviceName: String? = nil,
+        deviceId: String? = nil,
+        appVersion: String? = nil,
+        clientName: String? = nil
+    ) -> ServerConnection {
+        ServerConnection(
+            baseURL: baseURL,
+            kind: kind,
+            clientName: clientName ?? self.clientName,
+            deviceName: deviceName ?? self.deviceName,
+            deviceId: deviceId ?? self.deviceId,
+            appVersion: appVersion ?? self.appVersion
+        )
     }
 
     private static func normalizedBaseURL(_ url: URL) -> URL {
