@@ -32,6 +32,43 @@ public struct EmbyClient: MediaServerProvider {
         EmbyClient(connection: connection, session: session, transport: transport)
     }
 
+    /// Builds a client whose `ServerConnection` uses a persisted per-install `deviceId` and a real device name.
+    public static func forCurrentDevice(
+        baseURL: URL,
+        kind: MediaServerKind = .emby,
+        clientName: String = "RightBack TV",
+        deviceName: String? = nil,
+        deviceId: String? = nil,
+        appVersion: String = "1.0.0",
+        session: AuthSession? = nil,
+        transport: any HTTPTransport = URLSessionHTTPTransport(),
+        defaults: UserDefaults = .standard
+    ) -> EmbyClient {
+        EmbyClient(
+            connection: .forCurrentDevice(
+                baseURL: baseURL,
+                kind: kind,
+                clientName: clientName,
+                deviceName: deviceName,
+                deviceId: deviceId,
+                appVersion: appVersion,
+                defaults: defaults
+            ),
+            session: session,
+            transport: transport
+        )
+    }
+
+    /// WebSocket URL for this client's connection and session (`/embywebsocket?api_key=&deviceId=`).
+    public func webSocketURL() -> URL? {
+        guard let token = session?.accessToken, !token.isEmpty else { return nil }
+        return EmbyWebSocketURL.make(
+            baseURL: connection.baseURL,
+            apiKey: token,
+            deviceId: connection.deviceId
+        )
+    }
+
     public func fetchPublicSystemInfo() async throws -> PublicSystemInfo {
         let request = try makeRequest(path: "/emby/System/Info/Public", requiresAuth: false)
         return try await sendAndDecode(PublicSystemInfo.self, request: request)
@@ -254,6 +291,14 @@ public struct EmbyClient: MediaServerProvider {
             return try decoder.decode(T.self, from: response.data)
         } catch {
             throw EmbyClientError.decodingFailed(error.localizedDescription)
+        }
+    }
+
+    /// Sends a request that succeeds with an empty body (typical of Sessions control POSTs).
+    func sendExpectingSuccess(_ request: URLRequest) async throws {
+        let response = try await transport.send(request)
+        guard (200..<300).contains(response.statusCode) else {
+            throw EmbyClientError.httpStatus(response.statusCode, String(data: response.data, encoding: .utf8))
         }
     }
 }

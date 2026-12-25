@@ -30,6 +30,8 @@ public enum VODArtworkStyle: Sendable, Equatable, Hashable {
 public enum VODPlayMethod: String, Sendable, Equatable {
     /// Static file served as-is (mp4/m4v/mov with H.264/HEVC + AAC/AC3/E-AC3).
     case directStream = "DirectStream"
+    /// Server remux / direct play of the original file (typical Live TV `PlayMethod`).
+    case directPlay = "DirectPlay"
     /// Emby-produced HLS (`master.m3u8`) for containers/codecs tvOS cannot play natively.
     case transcode = "Transcode"
 }
@@ -73,17 +75,22 @@ public struct PlaybackReport: Sendable, Equatable {
     public let itemId: String
     public let mediaSourceId: String?
     public let playSessionId: String?
+    public let liveStreamId: String?
     public let positionTicks: Int64
     public let isPaused: Bool
+    public let canSeek: Bool
     public let playMethod: VODPlayMethod
 
     public init(itemId: String, mediaSourceId: String? = nil, playSessionId: String? = nil,
-                positionTicks: Int64 = 0, isPaused: Bool = false, playMethod: VODPlayMethod = .directStream) {
+                positionTicks: Int64 = 0, isPaused: Bool = false, playMethod: VODPlayMethod = .directStream,
+                liveStreamId: String? = nil, canSeek: Bool = true) {
         self.itemId = itemId
         self.mediaSourceId = mediaSourceId
         self.playSessionId = playSessionId
+        self.liveStreamId = liveStreamId
         self.positionTicks = max(0, positionTicks)
         self.isPaused = isPaused
+        self.canSeek = canSeek
         self.playMethod = playMethod
     }
 
@@ -93,17 +100,41 @@ public struct PlaybackReport: Sendable, Equatable {
                   playMethod: stream.playMethod)
     }
 
+    /// Live TV playback report. `itemId` is the Emby channel id; Live TV streams are not seekable.
+    public static func liveTV(
+        itemId: String,
+        mediaSourceId: String? = nil,
+        liveStreamId: String? = nil,
+        playSessionId: String? = nil,
+        playMethod: VODPlayMethod = .directStream,
+        isPaused: Bool = false,
+        positionTicks: Int64 = 0,
+        canSeek: Bool = false
+    ) -> PlaybackReport {
+        PlaybackReport(
+            itemId: itemId,
+            mediaSourceId: mediaSourceId,
+            playSessionId: playSessionId,
+            positionTicks: positionTicks,
+            isPaused: isPaused,
+            playMethod: playMethod,
+            liveStreamId: liveStreamId,
+            canSeek: canSeek
+        )
+    }
+
     var jsonObject: [String: Any] {
         var object: [String: Any] = [
             "ItemId": itemId,
             "PositionTicks": positionTicks,
             "IsPaused": isPaused,
             "IsMuted": false,
-            "CanSeek": true,
+            "CanSeek": canSeek,
             "PlayMethod": playMethod.rawValue
         ]
         if let mediaSourceId { object["MediaSourceId"] = mediaSourceId }
         if let playSessionId { object["PlaySessionId"] = playSessionId }
+        if let liveStreamId { object["LiveStreamId"] = liveStreamId }
         return object
     }
 }
@@ -296,7 +327,7 @@ extension EmbyClient {
         }
         let path: String
         switch method {
-        case .directStream:
+        case .directStream, .directPlay:
             path = "/emby/Videos/\(itemId)/stream.\((source.container ?? "mp4").lowercased())"
             queryItems.append(URLQueryItem(name: "Static", value: "true"))
         case .transcode:
