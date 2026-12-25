@@ -145,9 +145,51 @@ public struct RightBackClient: Sendable {
         return buildURL(path: "/emby/RightBack/LiveTv/Combined/guide.xmltv", queryItems: queryItems)
     }
 
+    // MARK: - On-demand broadcast (WBRB v1.13.1+)
+
+    /// Starts a finite on-demand live-style broadcast session.
+    /// `POST /emby/RightBack/OnDemand/Sessions`
+    public func createOnDemandSession(_ request: OnDemandSessionRequest) async throws -> OnDemandSessionResponse {
+        var urlRequest = try makeRequest(path: OnDemandURL.sessionsPath(), method: "POST")
+        urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        urlRequest.httpBody = try JSONEncoder().encode(request)
+        return try await sendAndDecode(OnDemandSessionResponse.self, request: urlRequest)
+    }
+
+    /// Fetches playback status for an on-demand session.
+    /// `GET /emby/RightBack/OnDemand/{SessionId}`
+    public func fetchOnDemandSessionStatus(sessionId: String) async throws -> OnDemandSessionStatus {
+        let request = try makeRequest(path: "/emby\(OnDemandURL.statusPath(sessionId: sessionId))")
+        return try await sendAndDecode(OnDemandSessionStatus.self, request: request)
+    }
+
+    /// Stops an on-demand session and releases its live-stream slot.
+    /// `POST /emby/RightBack/OnDemand/{SessionId}/Stop`
+    public func stopOnDemandSession(sessionId: String) async throws {
+        let request = try makeRequest(path: "/emby\(OnDemandURL.stopPath(sessionId: sessionId))", method: "POST")
+        try await sendExpectingSuccess(request)
+    }
+
+    /// Authenticated HLS playlist URL for an on-demand session.
+    public func onDemandHlsURL(for session: OnDemandSessionResponse) -> URL? {
+        session.resolvedHlsURL(baseURL: connection.baseURL, apiKey: sessionToken)
+    }
+
+    /// Authenticated MPEG-TS stream URL for an on-demand session.
+    public func onDemandStreamURL(for session: OnDemandSessionResponse) -> URL? {
+        session.resolvedStreamURL(baseURL: connection.baseURL, apiKey: sessionToken)
+    }
+
+    /// Authenticated one-item M3U URL for an on-demand session.
+    public func onDemandM3uURL(for session: OnDemandSessionResponse) -> URL? {
+        session.resolvedM3uURL(baseURL: connection.baseURL, apiKey: sessionToken)
+    }
+
+    private var sessionToken: String? { session?.accessToken }
+
     // MARK: - Helpers
 
-    private func buildURL(path: String, queryItems: [URLQueryItem] = []) -> URL? {
+    func buildURL(path: String, queryItems: [URLQueryItem] = []) -> URL? {
         var components = URLComponents(url: connection.baseURL, resolvingAgainstBaseURL: false)
         let basePath = components?.path ?? ""
         components?.path = basePath + path
@@ -169,7 +211,7 @@ public struct RightBackClient: Sendable {
         return try await sendAndDecode(CablePresetsApplyResponse.self, request: request)
     }
 
-    private func makeRequest(
+    func makeRequest(
         path: String,
         queryItems: [URLQueryItem] = [],
         method: String = "GET"
@@ -190,7 +232,7 @@ public struct RightBackClient: Sendable {
         return request
     }
 
-    private func sendAndDecode<T: Decodable>(_ type: T.Type, request: URLRequest) async throws -> T {
+    func sendAndDecode<T: Decodable>(_ type: T.Type, request: URLRequest) async throws -> T {
         let response = try await transport.send(request)
         guard (200..<300).contains(response.statusCode) else {
             let body = String(data: response.data, encoding: .utf8)
@@ -200,6 +242,14 @@ public struct RightBackClient: Sendable {
             return try decoder.decode(T.self, from: response.data)
         } catch {
             throw EmbyClientError.decodingFailed(error.localizedDescription)
+        }
+    }
+
+    func sendExpectingSuccess(_ request: URLRequest) async throws {
+        let response = try await transport.send(request)
+        guard (200..<300).contains(response.statusCode) else {
+            let body = String(data: response.data, encoding: .utf8)
+            throw EmbyClientError.httpStatus(response.statusCode, body)
         }
     }
 }

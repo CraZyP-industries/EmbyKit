@@ -14,6 +14,7 @@ Designed with a clean `MediaServerProvider` protocol so future **Jellyfin** adap
   - `/emby/RightBack/Client/Health` (periodic stream health summaries & per-stream status)
   - `/emby/RightBack/LiveTv/Proxy/Catalog` (user-selectable FAST/IPTV proxy catalog)
   - Combined M3U & merged XMLTV URL builders
+  - `/emby/RightBack/OnDemand/Sessions` (WBRB v1.13.1 opt-in on-demand live-style broadcast sessions, HLS/MPEG-TS/M3U URL builders)
 - **`RightBackDeepLink`**: Shared URL parser and builder for both `wbrb://` and `rightbacktv://` deep links, built for Home Assistant, Apple HomeKit, and Siri Shortcuts.
 
 ## Quick Start
@@ -60,6 +61,7 @@ Both `wbrb://` (plugin-native) and `rightbacktv://` (app-native) schemes are sup
 
 - **v1.0**: Emby 4.10 + WBRB v1.1 full client coverage + deep links.
 - **v1.1**: Jellyfin `MediaServerProvider` adapter (protocol-compatible drop-in).
+- **v1.13.1**: WBRB Phase 4 on-demand live-style broadcast session client.
 
 ## License
 
